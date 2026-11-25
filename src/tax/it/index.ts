@@ -1,9 +1,9 @@
 import { taxLimitFactor } from '../common/limits';
 import type { WithdrawalResult } from '../../engine/taxEngine';
 import type { SimulationParams } from '../../engine/types';
-import { grossUpPiecewiseLinear } from '../grossUp';
 import itParams from '../params/it.json';
 import type { ContributionSplitMode, TaxSession } from '../types';
+import { ItalianPositionBrokerage, type ItalianPortfolioProfile } from './brokerage';
 
 const EMPTY_WITHDRAWAL: WithdrawalResult = {
   grossWithdrawal: 0,
@@ -24,108 +24,48 @@ export function italianPensionPayoutTaxRate(participationYears: number): number 
   return Math.max(p.minRate, Math.min(p.baseRate, rate));
 }
 
-/** Splits annual savings between the Italian Pension Fund (up to 5,164.57 € cap) and Ordinary Brokerage. */
+/** Ordinary annual deduction limit; future years use the latest enacted value. */
+export function italianPensionDeductionLimit(calendarYear: number): number {
+  return calendarYear < 2026 ? itParams.pensionFund.deductibilityCap.before2026 : itParams.pensionFund.deductibilityCap.from2026;
+}
+
+/** Auto targets the deduction limit; manual can also allocate non-deductible contributions. */
 export function splitItalianContribution(
   totalContribution: number,
   mode: ContributionSplitMode = 'auto',
-  manualPensionContribution = 5164.57,
+  manualPensionContribution = 5300,
   limitFactor = 1,
+  calendarYear = 2026,
 ): { pensionContribution: number; brokerageContribution: number } {
   const total = Math.max(0, totalContribution);
   if (total <= 0) return { pensionContribution: 0, brokerageContribution: 0 };
-  const cap = itParams.pensionFund.deductibilityCap.value * limitFactor;
-  const desired = mode === 'manual' ? Math.max(0, manualPensionContribution) : total;
-  const pensionContribution = Math.min(total, desired, cap);
+  const cap = italianPensionDeductionLimit(calendarYear) * limitFactor;
+  const desired = mode === 'manual' ? Math.max(0, manualPensionContribution) : cap;
+  const pensionContribution = Math.min(total, desired);
   const brokerageContribution = Math.max(0, total - pensionContribution);
   return { pensionContribution, brokerageContribution };
 }
 
 /**
- * Stateful Italian Ordinary Brokerage container (Conto Titoli in regime amministrato):
- * - 0.20% annual stamp duty (imposta di bollo) on year-end portfolio value, after return and before end-of-year contribution.
- * - 26% capital gains tax upon realization (proportional cost basis with loss compensation within the account).
- */
-export class ItalianBrokerageContainer {
-  readonly capitalGainsRate = itParams.brokerage.capitalGainsTaxRate.value;
-  readonly stampDutyRate = itParams.brokerage.stampDutyRate.value;
-
-  private value = 0;
-  private basis = 0;
-
-  totalContributions = 0;
-  totalWithdrawals = 0;
-  totalTaxesPaid = 0;
-  totalCapitalGainsRealized = 0;
-
-  get portfolioValue(): number {
-    return this.value;
-  }
-  get costBasis(): number {
-    return this.basis;
-  }
-
-  addContribution(amount: number): void {
-    if (amount <= 0) return;
-    this.value += amount;
-    this.basis += amount;
-    this.totalContributions += amount;
-  }
-
-  /**
-   * Applies annual return and deducts the 0.20% annual stamp duty (imposta di bollo)
-   * on the year-end portfolio value before new end-of-year contributions are added.
-   */
-  applyReturnAndStampDuty(annualReturn: number): number {
-    if (this.value <= 0) return 0;
-    const afterReturn = Math.max(0, this.value * (1 + annualReturn));
-    const stampDuty = afterReturn * this.stampDutyRate;
-    this.value = Math.max(0, afterReturn - stampDuty);
-    this.totalTaxesPaid += stampDuty;
-    return stampDuty;
-  }
-
-  withdrawGross(requestedGross: number): WithdrawalResult {
-    if (requestedGross <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
-    const gross = Math.min(requestedGross, this.value);
-    const ratio = gross / this.value;
-    const basisSold = this.basis * ratio;
-    this.value = Math.max(0, this.value - gross);
-    this.basis = Math.max(0, this.basis - basisSold);
-
-    const gain = Math.max(0, gross - basisSold);
-    const taxes = gain * this.capitalGainsRate;
-
-    this.totalWithdrawals += gross;
-    this.totalTaxesPaid += taxes;
-    this.totalCapitalGainsRealized += gain;
-
-    return {
-      grossWithdrawal: gross,
-      netWithdrawal: Math.max(0, gross - taxes),
-      capitalGains: gain,
-      taxesOwed: taxes,
-      costBasisSold: basisSold,
-    };
-  }
-
-  withdrawNet(targetNet: number): WithdrawalResult {
-    if (targetNet <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
-    const gainRatio = this.value > this.basis ? (this.value - this.basis) / this.value : 0;
-    const gross = grossUpPiecewiseLinear(targetNet, this.value, gainRatio, 0, this.capitalGainsRate);
-    return this.withdrawGross(gross);
-  }
-}
-
-/**
  * Stateful Italian Supplementary Pension Fund container (Fondo Pensione Complementare, D.Lgs. 252/2005):
- * - Contributions deductible up to 5,164.57 €/year (generating an IRPEF tax refund at the marginal tax rate).
- * - Payouts taxed at the preferential substitute rate of 15% reduced by 0.30%/year after 15 years down to 9%.
+ * Annual results and participation are individual approximations of a fund-level calculation.
+ * Payouts are assumed to satisfy the requirements for pension benefits.
  */
 export class ItalianPensionFundContainer {
   private value = 0;
-  private ownContrib = 0;
+  private deductibleBalance = 0;
+  private nonDeductibleBalance = 0;
+  private taxedReturnBalance = 0;
+  private lossCarry = 0;
+  private contributions = 0;
   private taxRefunds = 0;
-  private yearsParticipated = 0;
+  private yearsParticipated: number;
+  private membershipStarted: boolean;
+
+  constructor(priorYears = 0, private readonly governmentShare = 0) {
+    this.yearsParticipated = Math.max(0, Math.floor(priorYears));
+    this.membershipStarted = this.yearsParticipated > 0;
+  }
 
   totalWithdrawals = 0;
   totalTaxesPaid = 0;
@@ -135,7 +75,7 @@ export class ItalianPensionFundContainer {
     return this.value;
   }
   get totalContributions(): number {
-    return this.ownContrib;
+    return this.contributions;
   }
   get totalTaxRefunds(): number {
     return this.taxRefunds;
@@ -144,44 +84,67 @@ export class ItalianPensionFundContainer {
     return this.yearsParticipated;
   }
 
-  applyReturn(annualReturn: number): number {
-    this.value = Math.max(0, this.value * (1 + annualReturn));
-    this.yearsParticipated++;
+  applyReturn(annualReturn: number, countParticipation = true): number {
+    if (countParticipation && this.membershipStarted) this.yearsParticipated++;
+    const grossResult = Math.max(-this.value, this.value * annualReturn);
+    if (grossResult < 0) {
+      this.lossCarry -= grossResult;
+      this.taxedReturnBalance += grossResult;
+      this.value += grossResult;
+      return this.value;
+    }
+    const offset = Math.min(this.lossCarry, grossResult);
+    this.lossCarry -= offset;
+    const share = Math.max(0, Math.min(1, this.governmentShare));
+    const rate = itParams.pensionFund.returnTax.ordinaryRate * (1 - share) + itParams.pensionFund.returnTax.governmentRate * share;
+    const tax = (grossResult - offset) * rate;
+    this.value += grossResult - tax;
+    this.taxedReturnBalance += grossResult - tax;
+    this.totalTaxesPaid += tax;
     return this.value;
   }
 
-  /** Adds a deductible contribution (clamped to 5,164.57 € * limitFactor) and returns any excess. */
+  /** Contributions above the annual deduction limit remain invested and are treated as non-deducted. */
   addContributionFast(
     requestedAmount: number,
     marginalTaxRatePercent: number,
-    limitFactor = 1,
-  ): number {
-    if (requestedAmount <= 0) return 0;
-    const cap = itParams.pensionFund.deductibilityCap.value * limitFactor;
-    const eligible = requestedAmount < cap ? requestedAmount : cap;
-    const excess = requestedAmount - eligible;
+    annualDeductionLimit = 5300,
+    deductibleShare = 1,
+  ): void {
+    if (requestedAmount <= 0) return;
+    const eligible = Math.min(requestedAmount, Math.max(0, annualDeductionLimit)) * Math.max(0, Math.min(1, deductibleShare));
 
     const marginalRate = Math.max(0, Math.min(1, marginalTaxRatePercent * 0.01));
     const irpefSaving = eligible * marginalRate;
 
-    this.value += eligible;
-    this.ownContrib += eligible;
+    this.value += requestedAmount;
+    this.contributions += requestedAmount;
+    this.deductibleBalance += eligible;
+    this.nonDeductibleBalance += requestedAmount - eligible;
     this.taxRefunds += irpefSaving;
-    return excess;
+    if (!this.membershipStarted) {
+      this.membershipStarted = true;
+      this.yearsParticipated = 1;
+    }
   }
 
   withdrawGross(requestedGross: number): WithdrawalResult {
     if (requestedGross <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
     const gross = Math.min(requestedGross, this.value);
     const ratio = gross / this.value;
-    const basisSold = this.ownContrib * ratio;
-    const gainPortion = Math.max(0, gross - basisSold);
+    const exempt = Math.min(this.value, this.nonDeductibleBalance + Math.max(0, this.taxedReturnBalance));
+    const taxablePortion = Math.max(0, gross * (1 - exempt / this.value));
+    const basisSold = Math.min(this.value, this.deductibleBalance + this.nonDeductibleBalance) * ratio;
+    const gainPortion = Math.min(this.value, Math.max(0, this.taxedReturnBalance)) * ratio;
 
     const rate = italianPensionPayoutTaxRate(this.yearsParticipated);
-    const taxes = gross * rate;
+    const taxes = taxablePortion * rate;
 
     this.value = Math.max(0, this.value - gross);
-    this.ownContrib = Math.max(0, this.ownContrib - basisSold);
+    this.deductibleBalance *= 1 - ratio;
+    this.nonDeductibleBalance *= 1 - ratio;
+    this.taxedReturnBalance *= 1 - ratio;
+    this.lossCarry *= 1 - ratio;
 
     this.totalWithdrawals += gross;
     this.totalTaxesPaid += taxes;
@@ -199,18 +162,29 @@ export class ItalianPensionFundContainer {
   withdrawNet(targetNet: number): WithdrawalResult {
     if (targetNet <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
     const rate = italianPensionPayoutTaxRate(this.yearsParticipated);
-    const gross = Math.min(this.value, targetNet / (1 - rate));
+    const exempt = Math.min(this.value, this.nonDeductibleBalance + Math.max(0, this.taxedReturnBalance));
+    const taxableShare = 1 - exempt / this.value;
+    const gross = Math.min(this.value, targetNet / (1 - rate * taxableShare));
     return this.withdrawGross(gross);
   }
 }
 
 export class ItalyTaxSession implements TaxSession {
   private readonly params: SimulationParams;
-  readonly brokerage = new ItalianBrokerageContainer();
-  readonly pensionFund = new ItalianPensionFundContainer();
+  private payoutStartIndex: number | undefined;
+  private spendingGross = 0;
+  readonly brokerage: ItalianPositionBrokerage;
+  readonly pensionFund: ItalianPensionFundContainer;
+  private readonly accumulationProfile: ItalianPortfolioProfile;
+  private readonly retirementProfile: ItalianPortfolioProfile;
 
-  constructor(params: SimulationParams) {
+  constructor(params: SimulationParams, accumulationProfile?: ItalianPortfolioProfile, retirementProfile?: ItalianPortfolioProfile) {
     this.params = params;
+    this.accumulationProfile = accumulationProfile ?? { positions: [{ key: 'portfolio|security', name: 'portfolio',
+      weight: 1, returnIndex: 0, treatment: 'security', governmentShare: 0, distributionYield: 0 }] };
+    this.retirementProfile = retirementProfile ?? this.accumulationProfile;
+    this.brokerage = new ItalianPositionBrokerage(this.accumulationProfile, params.startYear ?? 2027);
+    this.pensionFund = new ItalianPensionFundContainer(params.itPriorPensionYears ?? 0, (params.itPensionGovernmentShare ?? 0) / 100);
   }
 
   get portfolioValue(): number {
@@ -220,7 +194,7 @@ export class ItalyTaxSession implements TaxSession {
     return this.brokerage.totalContributions + this.pensionFund.totalContributions;
   }
   get totalWithdrawals(): number {
-    return this.brokerage.totalWithdrawals + this.pensionFund.totalWithdrawals;
+    return this.spendingGross;
   }
   get totalTaxesPaid(): number {
     return this.brokerage.totalTaxesPaid + this.pensionFund.totalTaxesPaid;
@@ -251,27 +225,26 @@ export class ItalyTaxSession implements TaxSession {
     if (amount > 0) this.brokerage.addContribution(amount);
   }
 
-  onAccumulationYear(annualReturn: number, contribution: number, yearIndex: number): void {
+  onAccumulationYear(annualReturn: number, contribution: number, yearIndex: number, assetReturns?: readonly number[]): void {
     const limitFactor = taxLimitFactor(this.params, yearIndex);
 
     // 1) Annual returns + 2) 0.20% stamp duty on brokerage (before end-of-year contribution)
-    this.brokerage.applyReturnAndStampDuty(annualReturn);
+    this.brokerage.startYear((this.params.startYear ?? 2027) + yearIndex, this.accumulationProfile, assetReturns, annualReturn);
     this.pensionFund.applyReturn(annualReturn);
 
-    // 3) End-of-year contribution split between Pension Fund (up to 5,164.57 €) and Ordinary Brokerage
+    // 3) End-of-year contributions; only the deduction, not the payment, is capped.
     if (contribution > 0) {
-      const cap = itParams.pensionFund.deductibilityCap.value * limitFactor;
-      const desiredPension =
-        this.params.contributionSplitMode === 'manual'
-          ? Math.max(0, this.params.manualAvdContribution ?? cap)
-          : contribution;
-      const pensionOwn = Math.min(contribution, desiredPension, cap);
-      let brokContrib = contribution - pensionOwn;
+      const calendarYear = (this.params.startYear ?? 2027) + yearIndex;
+      const cap = italianPensionDeductionLimit(calendarYear) * limitFactor;
+      const { pensionContribution: pensionOwn, brokerageContribution: brokContrib } = splitItalianContribution(
+        contribution, this.params.contributionSplitMode, this.params.manualAvdContribution ?? cap, limitFactor, calendarYear,
+      );
       if (pensionOwn > 0) {
-        brokContrib += this.pensionFund.addContributionFast(
+        this.pensionFund.addContributionFast(
           pensionOwn,
           this.params.accumulationMarginalTaxRate ?? 35,
-          limitFactor,
+          cap,
+          (this.params.itPensionDeductibleShare ?? 100) / 100,
         );
       }
       if (brokContrib > 0) {
@@ -280,49 +253,38 @@ export class ItalyTaxSession implements TaxSession {
     }
   }
 
-  applyRetirementReturn(annualReturn: number): number {
-    this.brokerage.applyReturnAndStampDuty(annualReturn);
-    this.pensionFund.applyReturn(annualReturn);
+  applyRetirementReturn(annualReturn: number, yearIndex = 0, assetReturns?: readonly number[]): number {
+    const year = (this.params.startYear ?? 2027) + Math.trunc(this.params.yearsToRetirement) + yearIndex;
+    this.brokerage.startYear(year, this.retirementProfile, assetReturns, annualReturn);
+    this.pensionFund.applyReturn(annualReturn, false);
     return this.portfolioValue;
   }
 
-  withdraw(requestedNetAmount: number): WithdrawalResult {
-    if (requestedNetAmount <= 0 || this.portfolioValue <= 0) return EMPTY_WITHDRAWAL;
-    if (this.pensionFund.portfolioValue <= 0) {
-      return this.brokerage.withdrawNet(requestedNetAmount);
+  withdraw(requestedNetAmount: number, yearIndex = 0): WithdrawalResult {
+    const requested = Math.max(0, requestedNetAmount);
+    const calendarYear = (this.params.startYear ?? 2027) + Math.trunc(this.params.yearsToRetirement) + yearIndex;
+    // Annual events occur at year-end, so the 31 October 2026 start is representable in 2026.
+    const eligible = !!this.params.itPensionEligibleAtRetirement && this.pensionFund.participationYears >= 5 && calendarYear >= 2026;
+    if (eligible && this.payoutStartIndex === undefined && this.pensionFund.portfolioValue > 0) {
+      this.payoutStartIndex = yearIndex;
     }
-    if (this.brokerage.portfolioValue <= 0) {
-      return this.pensionFund.withdrawNet(requestedNetAmount);
-    }
-
-    const tot = this.portfolioValue;
-    const pShare = this.pensionFund.portfolioValue / tot;
-    const targetP = requestedNetAmount * pShare;
-    const targetB = requestedNetAmount - targetP;
-
-    let wP = this.pensionFund.withdrawNet(targetP);
-    let wB = this.brokerage.withdrawNet(targetB);
-
-    const shortfall = requestedNetAmount - (wP.netWithdrawal + wB.netWithdrawal);
-    if (shortfall > 1e-2) {
-      if (this.brokerage.portfolioValue > 0) {
-        const extra = this.brokerage.withdrawNet(shortfall);
-        wB = merge(wB, extra);
-      } else if (this.pensionFund.portfolioValue > 0) {
-        const extra = this.pensionFund.withdrawNet(shortfall);
-        wP = merge(wP, extra);
-      }
-    }
-    return merge(wP, wB);
+    const duration = Math.max(5, Math.trunc(this.params.itPensionPayoutYears ?? 20));
+    const remaining = this.payoutStartIndex === undefined ? 0 : duration - (yearIndex - this.payoutStartIndex);
+    const pension = remaining > 0
+      ? this.pensionFund.withdrawGross(this.pensionFund.portfolioValue / remaining)
+      : EMPTY_WITHDRAWAL;
+    const spentPension = Math.min(requested, pension.netWithdrawal);
+    const surplus = pension.netWithdrawal - spentPension;
+    if (surplus > 0) this.brokerage.addContribution(surplus, false);
+    const brokerage = this.brokerage.withdrawNet(requested - spentPension);
+    const result: WithdrawalResult = {
+      grossWithdrawal: spentPension + pension.taxesOwed + brokerage.grossWithdrawal,
+      netWithdrawal: spentPension + brokerage.netWithdrawal,
+      taxesOwed: pension.taxesOwed + brokerage.taxesOwed,
+      capitalGains: pension.capitalGains + brokerage.capitalGains,
+      costBasisSold: pension.costBasisSold + brokerage.costBasisSold,
+    };
+    this.spendingGross += result.grossWithdrawal;
+    return result;
   }
-}
-
-function merge(a: WithdrawalResult, b: WithdrawalResult): WithdrawalResult {
-  return {
-    grossWithdrawal: a.grossWithdrawal + b.grossWithdrawal,
-    netWithdrawal: a.netWithdrawal + b.netWithdrawal,
-    capitalGains: a.capitalGains + b.capitalGains,
-    taxesOwed: a.taxesOwed + b.taxesOwed,
-    costBasisSold: a.costBasisSold + b.costBasisSold,
-  };
 }

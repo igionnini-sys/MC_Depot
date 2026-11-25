@@ -146,20 +146,22 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
   const isNl = p.taxCountry === 'nl';
   const deAbgRate = abgeltungsteuerCombinedRate(p.kirchensteuer ?? 'none') * 100;
   const dePauschbetrag = sparerPauschbetragForYear(p.filingStatus ?? 'single', 1);
-  const itPensionRate = italianPensionPayoutTaxRate(p.yearsToRetirement) * 100;
+  const itHasMembership = (p.itPriorPensionYears ?? 0) > 0 ||
+    (p.annualContribution > 0 && (p.contributionSplitMode !== 'manual' || (p.manualAvdContribution ?? 0) > 0));
+  const itPensionRate = italianPensionPayoutTaxRate((p.itPriorPensionYears ?? 0) + (itHasMembership ? p.yearsToRetirement : 0)) * 100;
   const nlYp = box3ParamsForYear(p.startYear ?? 2027);
   const nlAllowance = (p.filingStatus ?? 'single') === 'couple' ? nlYp.allowanceCouple : nlYp.allowanceSingle;
 
   return (
     <Card title={isDe ? t('tax_analysis_de') : isIt ? t('tax_analysis_it') : isNl ? t('tax_analysis_nl') : t('tax_analysis')}>
-      {(isDe || isNl) && (
+      {(isDe || isIt || isNl) && (
         <Alert tone="warning" title={t('tax_unverified_warning_title')}>
-          {isDe ? t('tax_unverified_warning_de') : t('tax_unverified_warning_nl')}
+          {isDe ? t('tax_unverified_warning_de') : isIt ? t('tax_unverified_warning_it') : t('tax_unverified_warning_nl')}
         </Alert>
       )}
       <StatGrid>
         <Stat
-          label={isDe ? t('de_abg_rate') : isNl ? t('nl_box3_rate') : t('cg_tax_rate')}
+          label={isDe ? t('de_abg_rate') : isIt ? t('it_standard_rate') : isNl ? t('nl_box3_rate') : t('cg_tax_rate')}
           value={`${num(isDe ? deAbgRate : isIt ? 26 : isNl ? nlYp.taxRate * 100 : rate, 2)}%`}
         />
         {isIt && <Stat label={t('it_pension_payout_rate')} value={`${num(itPensionRate, 2)}%`} />}

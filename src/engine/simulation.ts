@@ -10,6 +10,7 @@ import { CORRELATION_ASSETS, DEFAULT_CORRELATION_MATRIX } from '../config';
 import { mean, max, min, percentile, std } from './stats';
 import { computePortfolioTaxProfile, type PortfolioTaxProfile } from '../tax/de';
 import { computeNlPortfolioCashShare } from '../tax/nl';
+import { computeItalianPortfolioProfile, type ItalianPortfolioProfile } from '../tax/it/brokerage';
 import { createTaxSession } from '../tax/registry';
 export { taxLimitFactor } from '../tax/common/limits';
 import type { Asset, SimulationRequest, SimulationResults, SummaryStats, TaxAnalysis, TaxDetails } from './types';
@@ -88,6 +89,8 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
   const retTaxProfile = computePortfolioTaxProfile(retirementAssets);
   const accCashShare = computeNlPortfolioCashShare(accumulationAssets);
   const retCashShare = computeNlPortfolioCashShare(retirementAssets);
+  const itAccProfile = p.taxCountry === 'it' ? computeItalianPortfolioProfile(accumulationAssets) : undefined;
+  const itRetProfile = p.taxCountry === 'it' ? computeItalianPortfolioProfile(retirementAssets) : undefined;
 
   const normal = createNormal(createRng(req.seed));
   const n = p.nSimulations;
@@ -113,7 +116,7 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
   const step = Math.max(1, Math.floor(n / 100));
   for (let s = 0; s < n; s++) {
     if (onProgress && s % step === 0) onProgress(s, n);
-    const r = simulateOne(p, acc, ret, normal, accTaxProfile, retTaxProfile, accCashShare, retCashShare);
+    const r = simulateOne(p, acc, ret, normal, accTaxProfile, retTaxProfile, accCashShare, retCashShare, itAccProfile, itRetProfile);
     out.success[s] = r.shortfallYears === 0 ? 1 : 0;
     out.shortfallYears[s] = r.shortfallYears;
     out.accumulation[s] = r.accumulationReal;
@@ -193,11 +196,13 @@ function simulateOne(
   retTaxProfile: PortfolioTaxProfile,
   accCashShare = 0,
   retCashShare = 0,
+  itAccProfile?: ItalianPortfolioProfile,
+  itRetProfile?: ItalianPortfolioProfile,
 ): SingleResult {
   const inflation = p.inflation / 100;
   const yearsAcc = Math.trunc(p.yearsToRetirement);
   const yearsRet = Math.trunc(p.yearsRetired);
-  const tax = createTaxSession(p, accTaxProfile, retTaxProfile, accCashShare, retCashShare);
+  const tax = createTaxSession(p, accTaxProfile, retTaxProfile, accCashShare, retCashShare, itAccProfile, itRetProfile);
   const zA = new Array<number>(acc.mean.length), cA = new Array<number>(acc.mean.length);
   const zR = new Array<number>(ret.mean.length), cR = new Array<number>(ret.mean.length);
 

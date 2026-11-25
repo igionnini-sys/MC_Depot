@@ -31,6 +31,16 @@ export interface TaxSettings {
   indexTaxLimitsToInflation: boolean;
   /** Annual inflation rate in % used to index tax limits. */
   taxLimitsInflationRate: number;
+  /** Prior completed years of Italian supplementary pension participation. */
+  itPriorPensionYears: number;
+  /** Assumed share of fund returns attributable to qualifying government bonds (%). */
+  itPensionGovernmentShare: number;
+  /** Share of the annual contribution within the deduction ceiling actually deducted (%). */
+  itPensionDeductibleShare: number;
+  /** User confirms statutory pension and fund eligibility at the simulated retirement date. */
+  itPensionEligibleAtRetirement: boolean;
+  /** Annual installments for the selected fractional payout scenario, at least five years. */
+  itPensionPayoutYears: number;
   /** Eligibility is explicit; the simulator represents one AVD contract. */
   deSubsidyEligible: boolean;
   /** Remaining Kindergeld eligibility years, one integer per child. */

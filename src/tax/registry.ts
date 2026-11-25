@@ -2,6 +2,7 @@ import { TaxEngine, type WithdrawalResult } from '../engine/taxEngine';
 import type { SimulationParams } from '../engine/types';
 import { GermanyTaxSession, type PortfolioTaxProfile } from './de';
 import { ItalyTaxSession } from './it';
+import type { ItalianPortfolioProfile } from './it/brokerage';
 import { NetherlandsTaxSession } from './nl';
 import type { CountryCode, TaxRegimeDescriptor, TaxSession } from './types';
 
@@ -64,6 +65,8 @@ export function createTaxSession(
   retProfile?: PortfolioTaxProfile,
   accCashShare = 0,
   retCashShare = 0,
+  itAccProfile?: ItalianPortfolioProfile,
+  itRetProfile?: ItalianPortfolioProfile,
 ): TaxSession {
   const yearsAcc = Math.trunc(params.yearsToRetirement);
   const country: CountryCode = params.taxCountry ?? 'simplified';
@@ -71,7 +74,7 @@ export function createTaxSession(
     case 'de':
       return new GermanyTaxSession(params, accProfile, retProfile);
     case 'it':
-      return new ItalyTaxSession(params);
+      return new ItalyTaxSession(params, itAccProfile, itRetProfile);
     case 'nl':
       return new NetherlandsTaxSession(params, accCashShare, retCashShare);
     case 'simplified':

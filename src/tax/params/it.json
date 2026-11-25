@@ -20,8 +20,15 @@
   },
   "pensionFund": {
     "deductibilityCap": {
-      "value": 5164.57,
-      "source": "Art. 8, comma 4, D.Lgs. 5 dicembre 2005, n. 252",
+      "before2026": 5164.57,
+      "from2026": 5300,
+      "source": "Art. 8, comma 4, D.Lgs. 252/2005, come modificato dalla L. 199/2025, art. 1 comma 201",
+      "verified": true
+    },
+    "returnTax": {
+      "ordinaryRate": 0.20,
+      "governmentRate": 0.125,
+      "source": "Art. 17 D.Lgs. 252/2005; art. 1 comma 622 L. 190/2014",
       "verified": true
     },
     "payoutTax": {

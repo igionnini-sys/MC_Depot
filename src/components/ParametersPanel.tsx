@@ -12,6 +12,7 @@ import { Alert, Card, Collapsible, NumberField, Select, Switch } from './ui';
 export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch: (a: Action) => void }) {
   const { t } = useI18n();
   const p = state.params;
+  const country = p.taxCountry ?? 'simplified';
   const [showCorr, setShowCorr] = useState(false);
   const set = (key: keyof SimulationParams) => (value: number | boolean | string) => dispatch({ type: 'param', key, value });
 
@@ -47,18 +48,26 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
           }))}
           onChange={set('taxCountry')}
         />
-        {(p.taxCountry === 'de' || p.taxCountry === 'nl') && (
+        {(country === 'de' || country === 'it' || country === 'nl') && (
           <Alert tone="warning" title={t('tax_unverified_warning_title')}>
-            {p.taxCountry === 'de' ? t('tax_unverified_warning_de') : t('tax_unverified_warning_nl')}
+            {country === 'de' ? t('tax_unverified_warning_de') : country === 'it' ? t('tax_unverified_warning_it') : t('tax_unverified_warning_nl')}
           </Alert>
         )}
-        <Switch
+        {country === 'simplified' ? (
+          <NumberField
+            label={t('capital_gains_tax_rate')}
+            help={t('capital_gains_tax_help')}
+            value={p.capitalGainsTaxRate}
+            min={0} max={100} step={0.1} decimals={1}
+            onChange={set('capitalGainsTaxRate')}
+          />
+        ) : <Switch
           label={t('index_tax_limits')}
           help={t('index_tax_limits_help')}
           checked={!!p.indexTaxLimitsToInflation}
           onChange={set('indexTaxLimitsToInflation')}
-        />
-        {p.indexTaxLimitsToInflation && (
+        />}
+        {country !== 'simplified' && p.indexTaxLimitsToInflation && (
           <NumberField
             label={t('tax_limits_inflation_rate')}
             help={t('tax_limits_inflation_rate_help')}
@@ -70,17 +79,20 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
             onChange={set('taxLimitsInflationRate')}
           />
         )}
-        <Collapsible key={p.taxCountry ?? 'simplified'} title={t('personal_and_contribution_settings')} defaultOpen={p.taxCountry === 'de'}>
+        {country !== 'simplified' && <Collapsible key={country} title={t('personal_and_contribution_settings')} defaultOpen>
           <div className="form-grid">
+            {(country === 'de' || country === 'nl') && (
             <Select<FilingStatus>
-              label={t('filing_status')}
+              label={t(country === 'nl' ? 'nl_filing_status' : 'filing_status')}
               value={p.filingStatus ?? 'single'}
               options={[
                 { value: 'single', label: t('filing_status_single') },
-                { value: 'couple', label: t('filing_status_couple') },
+                { value: 'couple', label: t(country === 'nl' ? 'nl_filing_status_couple' : 'filing_status_couple') },
               ]}
               onChange={set('filingStatus')}
             />
+            )}
+            {country === 'de' && <>
             <Select<KirchensteuerRate>
               label={t('kirchensteuer')}
               value={p.kirchensteuer ?? 'none'}
@@ -100,9 +112,11 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
               step={1}
               onChange={(v) => set('childrenCount')(Math.round(v))}
             />
+            </>}
+            {(country === 'de' || country === 'it') && (
             <NumberField
               label={t('acc_marginal_tax_rate')}
-              help={t('acc_marginal_tax_rate_help')}
+              help={t(country === 'it' ? 'it_marginal_tax_rate_help' : 'acc_marginal_tax_rate_help')}
               value={p.accumulationMarginalTaxRate ?? 35}
               min={0}
               max={60}
@@ -110,6 +124,23 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
               decimals={1}
               onChange={set('accumulationMarginalTaxRate')}
             />
+            )}
+            {country === 'it' && <>
+              <NumberField label={t('it_prior_pension_years')} help={t('it_prior_pension_years_help')}
+                value={p.itPriorPensionYears ?? 0} min={0} max={80} step={1}
+                onChange={(v) => set('itPriorPensionYears')(Math.round(v))} />
+              <NumberField label={t('it_pension_government_share')} help={t('it_pension_government_share_help')}
+                value={p.itPensionGovernmentShare ?? 0} min={0} max={100} step={1}
+                onChange={set('itPensionGovernmentShare')} />
+              <NumberField label={t('it_pension_deductible_share')} help={t('it_pension_deductible_share_help')}
+                value={p.itPensionDeductibleShare ?? 100} min={0} max={100} step={1}
+                onChange={set('itPensionDeductibleShare')} />
+              <Switch label={t('it_pension_eligible')} help={t('it_pension_eligible_help')}
+                checked={!!p.itPensionEligibleAtRetirement} onChange={set('itPensionEligibleAtRetirement')} />
+              {p.itPensionEligibleAtRetirement && <NumberField label={t('it_pension_payout_years')} help={t('it_pension_payout_years_help')}
+                value={p.itPensionPayoutYears ?? 20} min={5} max={100} step={1}
+                onChange={(v) => set('itPensionPayoutYears')(Math.round(v))} />}
+            </>}
             {p.taxCountry === 'de' && (
               <>
                 <Switch label={t('de_subsidy_eligible')} help={t('de_subsidy_eligible_help')}
@@ -135,28 +166,29 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
                   min={0} max={30} step={1} onChange={set('deLumpSumPercent')} />
               </>
             )}
-            <NumberField
+            {country === 'de' && <NumberField
               label={t('other_retirement_income')}
               help={t('other_retirement_income_help')}
               value={p.otherRetirementIncome ?? 0}
               min={0}
               step={500}
               onChange={set('otherRetirementIncome')}
-            />
+            />}
+            {(country === 'de' || country === 'it') && <>
             <Select<ContributionSplitMode>
               label={t('contribution_split_mode')}
-              help={t('contribution_split_mode_help')}
+              help={t(country === 'it' ? 'it_contribution_split_mode_help' : 'contribution_split_mode_help')}
               value={p.contributionSplitMode ?? 'auto'}
               options={[
-                { value: 'auto', label: t('contribution_split_auto') },
+                { value: 'auto', label: t(country === 'it' ? 'it_contribution_split_auto' : 'contribution_split_auto') },
                 { value: 'manual', label: t('contribution_split_manual') },
               ]}
               onChange={set('contributionSplitMode')}
             />
             {p.contributionSplitMode === 'manual' && (
               <NumberField
-                label={t('manual_avd_contribution')}
-                help={t('manual_avd_contribution_help')}
+                label={t(country === 'it' ? 'it_manual_pension_contribution' : 'manual_avd_contribution')}
+                help={t(country === 'it' ? 'it_manual_pension_contribution_help' : 'manual_avd_contribution_help')}
                 value={p.manualAvdContribution ?? 1800}
                 min={0}
                 max={p.annualContribution}
@@ -164,8 +196,9 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
                 onChange={set('manualAvdContribution')}
               />
             )}
+            </>}
           </div>
-        </Collapsible>
+        </Collapsible>}
       </Card>
 
       <Card title={t('withdrawal_section_title')}>
@@ -182,18 +215,6 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
           {p.useRealWithdrawal ? t('real_withdrawal_explanation') : t('nominal_withdrawal_explanation')}
         </Alert>
         <div className="form-grid">
-          {(p.taxCountry ?? 'simplified') === 'simplified' && (
-            <NumberField
-              label={t('capital_gains_tax_rate')}
-              help={t('capital_gains_tax_help')}
-              value={p.capitalGainsTaxRate}
-              min={0}
-              max={100}
-              step={0.1}
-              decimals={1}
-              onChange={set('capitalGainsTaxRate')}
-            />
-          )}
           <Select
             label={t('n_simulations')}
             value={p.nSimulations}

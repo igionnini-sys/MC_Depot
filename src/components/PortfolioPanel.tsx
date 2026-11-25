@@ -76,7 +76,7 @@ function PhaseEditor({ phase, state, dispatch }: { phase: Phase; state: AppState
         <p className="muted">{t('historical_calibration_note')}</p>
         <ul className="asset-list">
           {assets.map((a, i) => (
-            <AssetRow key={a.name} asset={a} german={state.params.taxCountry === 'de'} onChange={(patch) => dispatch({ type: 'updateAsset', phase, index: i, patch })} />
+            <AssetRow key={a.name} asset={a} german={state.params.taxCountry === 'de'} italian={state.params.taxCountry === 'it'} onChange={(patch) => dispatch({ type: 'updateAsset', phase, index: i, patch })} />
           ))}
         </ul>
 
@@ -93,7 +93,7 @@ function PhaseEditor({ phase, state, dispatch }: { phase: Phase; state: AppState
   );
 }
 
-function AssetRow({ asset, german, onChange }: { asset: Asset; german: boolean; onChange: (patch: Partial<Asset>) => void }) {
+function AssetRow({ asset, german, italian, onChange }: { asset: Asset; german: boolean; italian: boolean; onChange: (patch: Partial<Asset>) => void }) {
   const { t, assetName } = useI18n();
   const th = useChartTheme();
   const [open, setOpen] = useState(false);
@@ -137,6 +137,21 @@ function AssetRow({ asset, german, onChange }: { asset: Asset; german: boolean; 
                 onChange={(value) => onChange({ distributionYield: value })} />
             </>
           )}
+          {italian && <>
+            <Select label={t('it_asset_treatment')} help={t('it_asset_treatment_help')}
+              value={asset.italianTaxTreatment ?? 'default'}
+              options={(['default', 'fund', 'security', 'governmentBond', 'cash'] as const)
+                .map((value) => ({ value, label: t(('it_wrapper_' + value) as import('../i18n').TranslationKey) }))}
+              onChange={(value) => onChange({ italianTaxTreatment: value === 'default' ? undefined : value })} />
+            {(asset.italianTaxTreatment === 'fund' || (!asset.italianTaxTreatment && asset.name !== 'Cash')) &&
+              <NumberField label={t('it_fund_government_share')} help={t('it_fund_government_share_help')}
+                value={asset.italianGovernmentShare ?? 0} min={0} max={100} step={1}
+                onChange={(value) => onChange({ italianGovernmentShare: value })} />}
+            {(asset.italianTaxTreatment ?? (asset.name === 'Cash' ? 'cash' : 'fund')) !== 'cash' &&
+              <NumberField label={t('it_distribution_yield')} help={t('it_distribution_yield_help')}
+                value={asset.distributionYield ?? 0} min={0} max={100} step={0.1} decimals={2}
+                onChange={(value) => onChange({ distributionYield: value })} />}
+          </>}
         </div>
       )}
     </li>

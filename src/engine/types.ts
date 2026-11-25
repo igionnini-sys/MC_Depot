@@ -15,6 +15,10 @@ export interface Asset {
   germanTaxTreatment?: 'equityFund' | 'mixedFund' | 'bondFund' | 'realEstateFund' | 'foreignRealEstateFund' | 'cash' | 'security' | 'goldDelivery';
   /** Annual distributed income in %, included in (not added to) the total return. */
   distributionYield?: number;
+  /** Italian tax wrapper; omitted defaults to a fund, or bank cash for Cash. */
+  italianTaxTreatment?: 'fund' | 'security' | 'governmentBond' | 'cash';
+  /** Estimated qualifying government-bond share of a fund's gains and distributions (%). */
+  italianGovernmentShare?: number;
 }
 
 export interface SimulationParams extends Partial<TaxSettings> {
