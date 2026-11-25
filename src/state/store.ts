@@ -40,12 +40,17 @@ export const DEFAULT_PARAMS: SimulationParams = {
   manualAvdContribution: 1800,
   indexTaxLimitsToInflation: false,
   taxLimitsInflationRate: 2.5,
+  deSubsidyEligible: true,
+  deChildEligibilityYears: [],
+  dePayoutStartAge: 65,
+  dePayoutEndAge: 85,
+  deLumpSumPercent: 0,
 };
 
 export type Action =
   | { type: 'lang'; lang: Lang }
   | { type: 'theme'; theme: Theme }
-  | { type: 'param'; key: keyof SimulationParams; value: number | boolean | string }
+  | { type: 'param'; key: keyof SimulationParams; value: number | boolean | string | number[] | undefined }
   | { type: 'samePortfolio'; value: boolean }
   | { type: 'selectProfile'; phase: Phase; profile: string }
   | { type: 'loadProfile'; phase: Phase }

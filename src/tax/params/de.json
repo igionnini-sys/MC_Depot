@@ -1,6 +1,6 @@
 {
   "country": "de",
-  "description": "German tax parameters: ordinary brokerage (Abgeltungsteuer, InvStG Vorabpauschale), Altersvorsorgedepot 2027 draft, and § 32a EStG income tax tariff.",
+  "description": "German tax rules reviewed 2026-11-25; enacted AVD rules effective 2027. Future annual rates are explicit projections.",
   "brokerage": {
     "abgeltungsteuerRate": {
       "value": 0.25,
@@ -13,9 +13,9 @@
       "verified": true
     },
     "kirchensteuerRates": {
-      "none": 0,
       "8": 0.08,
       "9": 0.09,
+      "none": 0,
       "source": "§ 51a EStG / Landeskirchensteuergesetze (8% BY/BW, 9% other Länder)",
       "verified": true
     },
@@ -31,64 +31,247 @@
       "verified": true
     },
     "teilfreistellungByAsset": {
-      "Stocks": { "rate": 0.30, "isFund": true, "source": "§ 20 Abs. 1 InvStG (Aktienfonds >= 50% equities)", "verified": true },
-      "REIT": { "rate": 0.30, "isFund": true, "source": "§ 20 Abs. 1 InvStG (modeled as equity REIT ETF; real-estate funds under § 20 Abs. 3 are 60%/80%)", "verified": false },
-      "Bond": { "rate": 0.0, "isFund": true, "source": "§ 20 InvStG (Rentenfonds)", "verified": true },
-      "Cash": { "rate": 0.0, "isFund": false, "source": "Bank deposits / money market without fund wrapper", "verified": true },
-      "Gold": { "rate": 0.0, "isFund": false, "source": "ETC (bearer debt security, not an investment fund under InvStG)", "verified": true },
-      "Commodities": { "rate": 0.0, "isFund": false, "source": "ETC (bearer debt security, not an investment fund under InvStG)", "verified": true },
-      "UserAsset1": { "rate": 0.30, "isFund": true, "source": "Default user equity fund assumption", "verified": false },
-      "UserAsset2": { "rate": 0.0, "isFund": true, "source": "Default user non-equity fund assumption", "verified": false }
+      "Stocks": {
+        "rate": 0.3,
+        "isFund": true,
+        "source": "§ 20 Abs. 1 InvStG (Aktienfonds >= 50% equities)",
+        "verified": false,
+        "wrapperAssumption": true
+      },
+      "REIT": {
+        "rate": 0.3,
+        "isFund": true,
+        "source": "§ 20 Abs. 1 InvStG (modeled as equity REIT ETF; real-estate funds under § 20 Abs. 3 are 60%/80%)",
+        "verified": false,
+        "wrapperAssumption": true
+      },
+      "Bond": {
+        "rate": 0,
+        "isFund": true,
+        "source": "§ 20 InvStG (Rentenfonds)",
+        "verified": false,
+        "wrapperAssumption": true
+      },
+      "Cash": {
+        "rate": 0,
+        "isFund": false,
+        "source": "Bank deposits / money market without fund wrapper",
+        "verified": false,
+        "wrapperAssumption": true
+      },
+      "Gold": {
+        "rate": 0,
+        "isFund": false,
+        "source": "ETC (bearer debt security, not an investment fund under InvStG)",
+        "verified": false,
+        "wrapperAssumption": true
+      },
+      "Commodities": {
+        "rate": 0,
+        "isFund": false,
+        "source": "ETC (bearer debt security, not an investment fund under InvStG)",
+        "verified": false,
+        "wrapperAssumption": true
+      },
+      "UserAsset1": {
+        "rate": 0.3,
+        "isFund": true,
+        "source": "Default user equity fund assumption",
+        "verified": false,
+        "wrapperAssumption": true
+      },
+      "UserAsset2": {
+        "rate": 0,
+        "isFund": true,
+        "source": "Default user non-equity fund assumption",
+        "verified": false,
+        "wrapperAssumption": true
+      }
     },
     "basiszinsByYear": {
-      "default": { "value": 0.0253, "source": "Fallback projection based on BMF 2025 Basiszins", "verified": false },
+      "default": {
+        "value": 0.032,
+        "source": "Planning projection: constant latest published 2026 Basiszins; not a future statutory rate",
+        "verified": false
+      },
       "years": {
-        "2020": { "value": 0.0007, "source": "BMF-Schreiben IV C 1 - S 1980-1/19/10389 :002", "verified": true },
-        "2021": { "value": -0.0045, "source": "BMF-Schreiben IV C 1 - S 1980-1/19/10389 :004", "verified": true },
-        "2022": { "value": -0.0005, "source": "BMF-Schreiben IV C 1 - S 1980-1/19/10389 :005", "verified": true },
-        "2023": { "value": 0.0255, "source": "BMF-Schreiben vom 04.01.2023", "verified": true },
-        "2024": { "value": 0.0229, "source": "BMF-Schreiben vom 05.01.2024", "verified": true },
-        "2025": { "value": 0.0253, "source": "BMF-Schreiben vom 02.01.2025", "verified": true },
-        "2026": { "value": 0.0253, "source": "Projection / placeholder until official BMF publication", "verified": false },
-        "2027": { "value": 0.0253, "source": "Projection / placeholder for simulation horizon", "verified": false }
+        "2020": {
+          "value": 0.0007,
+          "source": "BMF-Schreiben IV C 1 - S 1980-1/19/10389 :002",
+          "verified": true
+        },
+        "2021": {
+          "value": -0.0045,
+          "source": "BMF-Schreiben IV C 1 - S 1980-1/19/10389 :004",
+          "verified": true
+        },
+        "2022": {
+          "value": -0.0005,
+          "source": "BMF-Schreiben IV C 1 - S 1980-1/19/10389 :005",
+          "verified": true
+        },
+        "2023": {
+          "value": 0.0255,
+          "source": "BMF-Schreiben vom 04.01.2023",
+          "verified": true
+        },
+        "2024": {
+          "value": 0.0229,
+          "source": "BMF-Schreiben vom 05.01.2024",
+          "verified": true
+        },
+        "2025": {
+          "value": 0.0253,
+          "source": "BMF-Schreiben vom 10.01.2025",
+          "verified": true
+        },
+        "2026": {
+          "value": 0.032,
+          "source": "https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Investmentsteuer/2026-01-13-basiszins-berechnung-vorabpauschale.pdf",
+          "verified": true
+        }
       }
+    },
+    "privateSales": {
+      "holdingPeriodYears": 1,
+      "annualExemption": 1000,
+      "source": "https://www.gesetze-im-internet.de/estg/__23.html",
+      "verified": true
+    },
+    "fundExemptions": {
+      "rates": {
+        "equityFund": 0.3,
+        "mixedFund": 0.15,
+        "bondFund": 0,
+        "realEstateFund": 0.6,
+        "foreignRealEstateFund": 0.8
+      },
+      "source": "https://www.gesetze-im-internet.de/invstg_2018/__20.html",
+      "verified": true
     }
   },
   "altersvorsorgedepot": {
-    "effectiveYear": { "value": 2027, "source": "BMF Referentenentwurf Altersvorsorgereformgesetz (pensions reform draft)", "verified": false },
-    "maxAnnualContribution": { "value": 6840, "source": "User specification / draft reform notes (6,840 €/year cap)", "verified": false },
+    "effectiveYear": {
+      "value": 2027,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
+    "maxAnnualContribution": {
+      "value": 6840,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
     "zulage": {
       "tier1Limit": 360,
-      "tier1Rate": 0.50,
+      "tier1Rate": 0.5,
       "tier2Limit": 1800,
       "tier2Rate": 0.25,
       "childAllowance": 300,
-      "source": "User specification / draft reform notes (50% up to 360 € = 180 € + 25% from 360 € to 1,800 € = 360 € -> max base 540 € + 300 € per child)",
-      "verified": false
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true,
+      "minOwnContribution": 120,
+      "youngSaverBonus": 200,
+      "youngSaverMaxAge": 25,
+      "indirectMaxBase": 175
     },
     "guenstigerpruefung": {
       "deductionBaseIncludesZulage": true,
       "reinvestTaxRefundInBrokerage": true,
-      "source": "Analogy to § 10a EStG (Riester Sonderausgabenabzug: own contribution + Zulage capped at maxAnnualContribution; to verify in final law)",
-      "verified": false
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true,
+      "maxSubsidizedOwnContribution": 1800
     },
-    "minPayoutAge": { "value": 65, "source": "User specification / draft reform notes", "verified": false },
-    "maxLumpSumShare": { "value": 0.30, "source": "User specification / draft reform notes (up to 30% one-off capital payout; taxed as deferred income)", "verified": false }
+    "minPayoutAge": {
+      "value": 65,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
+    "maxLumpSumShare": {
+      "value": 0.3,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
+    "maxPayoutStartAge": {
+      "value": 70,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
+    "minPayoutEndAge": {
+      "value": 85,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
+    "payoutCapitalFactor": {
+      "value": 0.8,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
+    "payoutRecalculationYears": {
+      "value": 3,
+      "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+      "verified": true
+    },
+    "unsubsidizedPayout": {
+      "minimumContractYears": 12,
+      "minimumAge": 62,
+      "taxableGainShare": 0.5,
+      "source": "https://www.gesetze-im-internet.de/estg/__22.html (section 22 no.5 sentence 2c with section 20 para.1 no.6 sentence 2)",
+      "verified": true
+    }
   },
   "incomeTaxTariff": {
-    "source": "§ 32a Abs. 1 EStG (2025/2026 tariff structure used as baseline for 2027+ simulation)",
-    "verified": false,
-    "zones": {
-      "grundfreibetrag": 12096,
-      "zone2Upper": 17443,
-      "zone2StartRate": 0.14,
-      "zone2EndRate": 0.2397,
-      "zone3Upper": 68480,
-      "zone3StartRate": 0.2397,
-      "zone3EndRate": 0.42,
-      "zone4Upper": 277825,
-      "zone4Rate": 0.42,
-      "zone5Rate": 0.45
+    "source": "https://www.gesetze-im-internet.de/estg/__32a.html",
+    "verified": true,
+    "projectionYear": 2026,
+    "years": {
+      "2025": {
+        "grundfreibetrag": 12096,
+        "zone2Upper": 17443,
+        "zone3Upper": 68480,
+        "zone4Upper": 277825,
+        "zone2A": 932.3,
+        "zone2B": 1400,
+        "zone3A": 176.64,
+        "zone3B": 2397,
+        "zone3C": 1015.13,
+        "zone4Rate": 0.42,
+        "zone4Offset": 10911.92,
+        "zone5Rate": 0.45,
+        "zone5Offset": 19246.67,
+        "soliAllowance": 19950
+      },
+      "2026": {
+        "grundfreibetrag": 12348,
+        "zone2Upper": 17799,
+        "zone3Upper": 69878,
+        "zone4Upper": 277825,
+        "zone2A": 914.51,
+        "zone2B": 1400,
+        "zone3A": 173.1,
+        "zone3B": 2397,
+        "zone3C": 1034.87,
+        "zone4Rate": 0.42,
+        "zone4Offset": 11135.63,
+        "zone5Rate": 0.45,
+        "zone5Offset": 19470.38,
+        "soliAllowance": 20350
+      }
+    },
+    "sourcesByYear": {
+      "2025": "https://rvrecht.deutsche-rentenversicherung.de/SharedDocs/rvRecht/05_Normen_und_Vertraege/02_C-K/EStG/0032a/0032a_2025_01_01.html",
+      "2026": "https://www.gesetze-im-internet.de/estg/__32a.html"
     }
+  },
+  "reviewedAt": "2026-11-25",
+  "reform": {
+    "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
+    "effectiveFrom": "2027-01-01",
+    "verified": true
+  },
+  "solidarity": {
+    "rate": 0.055,
+    "transitionRate": 0.119,
+    "source": "https://www.gesetze-im-internet.de/solzg_1995/__4.html",
+    "verified": true
   }
 }

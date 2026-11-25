@@ -28,7 +28,7 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
     const factor = (1 + inflation) ** (p.yearsToRetirement + p.yearsRetired);
     const finalReal = r.final.map((v) => v / factor);
     let successes = 0;
-    for (const v of r.final) if (v > 0) successes++;
+    for (const v of r.success) successes += v;
     const phases: PhaseRisk[] = [
       { key: 'acc_nominal', var5: valueAtRisk(r.accumulationNominal), cvar5: conditionalVaR(r.accumulationNominal), mean: mean(r.accumulationNominal) },
       { key: 'acc_real', var5: valueAtRisk(r.accumulation), cvar5: conditionalVaR(r.accumulation), mean: mean(r.accumulation) },

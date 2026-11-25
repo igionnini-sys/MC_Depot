@@ -1,223 +1,139 @@
-import { taxLimitFactor } from '../../engine/simulation';
 import type { WithdrawalResult } from '../../engine/taxEngine';
 import type { SimulationParams } from '../../engine/types';
+import { taxLimitFactor } from '../common/limits';
+import deParams from '../params/de.json';
 import type { TaxSession } from '../types';
-import {
-  AltersvorsorgedepotContainer,
-  splitAnnualContribution,
-  type AvdContainerOptions,
-  type ContributionSplitResult,
-} from './altersvorsorgedepot';
-import {
-  abgeltungsteuerCombinedRate,
-  basiszinsForYear,
-  computePortfolioTaxProfile,
-  computeVorabpauschale,
-  GermanBrokerageContainer,
-  sparerPauschbetragForYear,
-  type AssetTaxRule,
-  type GermanBrokerageOptions,
-  type PortfolioTaxProfile,
-  type VorabpauschaleResult,
-} from './brokerage';
-import { computeAvdSubsidyAndGuenstigerpruefung, type AvdSubsidyResult } from './guenstigerpruefung';
+import { AltersvorsorgedepotContainer, splitAnnualContribution } from './altersvorsorgedepot';
+import { GermanBrokerageContainer, type PortfolioTaxProfile } from './brokerage';
 
+export { AltersvorsorgedepotContainer, splitAnnualContribution, type AvdContainerOptions, type ContributionSplitResult } from './altersvorsorgedepot';
 export {
-  abgeltungsteuerCombinedRate,
-  AltersvorsorgedepotContainer,
-  basiszinsForYear,
-  computeAvdSubsidyAndGuenstigerpruefung,
-  computePortfolioTaxProfile,
-  computeVorabpauschale,
-  GermanBrokerageContainer,
-  sparerPauschbetragForYear,
-  splitAnnualContribution,
-  type AssetTaxRule,
-  type AvdContainerOptions,
-  type AvdSubsidyResult,
-  type ContributionSplitResult,
-  type GermanBrokerageOptions,
-  type PortfolioTaxProfile,
-  type VorabpauschaleResult,
-};
+  abgeltungsteuerCombinedRate, basiszinsForYear, computePortfolioTaxProfile, computeVorabpauschale,
+  GermanBrokerageContainer, sparerPauschbetragForYear,
+  type AssetTaxRule, type GermanBrokerageOptions, type PortfolioTaxProfile, type VorabpauschaleResult,
+} from './brokerage';
+export { computeAvdSubsidyAndGuenstigerpruefung, type AvdSubsidyResult } from './guenstigerpruefung';
+import { basiszinsForYear } from './brokerage';
 
-const DEFAULT_PROFILE: PortfolioTaxProfile = {
-  weightedTeilfreistellung: 0.3,
-  fundShare: 1,
-  fundTeilfreistellung: 0.3,
-};
+const DEFAULT_PROFILE: PortfolioTaxProfile = { weightedTeilfreistellung: .3, fundShare: 1, fundTeilfreistellung: .3 };
+const EMPTY: WithdrawalResult = { grossWithdrawal: 0, netWithdrawal: 0, capitalGains: 0, taxesOwed: 0, costBasisSold: 0 };
 
-/**
- * German tax session combining:
- * 1) Ordinary brokerage container (Depot: Abgeltungsteuer, Sparer-Pauschbetrag, Teilfreistellung, Vorabpauschale)
- * 2) Altersvorsorgedepot 2027 (AVD: tax-free accumulation, Zulage + Günstigerprüfung, progressive ESt in retirement)
- */
+/** One taxpayer's ordinary depot and one certified pension contract. */
 export class GermanyTaxSession implements TaxSession {
-  private readonly params: SimulationParams;
-  private readonly accProfile: PortfolioTaxProfile;
-  private readonly retProfile: PortfolioTaxProfile;
   readonly brokerage: GermanBrokerageContainer;
   readonly avd: AltersvorsorgedepotContainer;
+  private pensionCash = 0;
+  private spendingGross = 0;
+  private pensionPayment: WithdrawalResult = EMPTY;
+  private readonly payoutAge: number;
+  private readonly payoutEndAge: number;
 
   constructor(
-    params: SimulationParams,
-    accProfile: PortfolioTaxProfile = DEFAULT_PROFILE,
-    retProfile: PortfolioTaxProfile = DEFAULT_PROFILE,
+    private readonly params: SimulationParams,
+    private readonly accProfile: PortfolioTaxProfile = DEFAULT_PROFILE,
+    private readonly retProfile: PortfolioTaxProfile = DEFAULT_PROFILE,
   ) {
-    this.params = params;
-    this.accProfile = accProfile;
-    this.retProfile = retProfile;
-    const kirchensteuer = params.kirchensteuer ?? 'none';
-    const filingStatus = params.filingStatus ?? 'single';
-    this.brokerage = new GermanBrokerageContainer({ kirchensteuer, filingStatus });
-    this.avd = new AltersvorsorgedepotContainer({ kirchensteuer, filingStatus });
+    const options = { kirchensteuer: params.kirchensteuer ?? 'none', filingStatus: params.filingStatus ?? 'single' } as const;
+    this.brokerage = new GermanBrokerageContainer({
+      ...options, profile: accProfile, useFifo: true, calendarYear: params.startYear ?? 2027,
+      accumulationMarginalRate: Math.max(0, Math.min(1, (params.accumulationMarginalTaxRate ?? 35) / 100)),
+      capacity: 2 * (Math.trunc(params.yearsToRetirement) + Math.trunc(params.yearsRetired) + 4),
+    });
+    this.avd = new AltersvorsorgedepotContainer(options);
+    const rules = deParams.altersvorsorgedepot;
+    const earliest = params.deStatutoryPensionAge ?? rules.minPayoutAge.value;
+    this.payoutAge = Math.max(earliest, Math.min(rules.maxPayoutStartAge.value,
+      params.dePayoutStartAge ?? Math.max(rules.minPayoutAge.value, (params.currentAge ?? 30) + params.yearsToRetirement)));
+    this.payoutEndAge = Math.max(rules.minPayoutEndAge.value, params.dePayoutEndAge ?? rules.minPayoutEndAge.value);
+  }
+  get portfolioValue(): number { return this.brokerage.portfolioValue + this.avd.portfolioValue + this.pensionCash; }
+  get totalContributions(): number { return this.brokerage.totalContributions + this.avd.totalContributions; }
+  get totalWithdrawals(): number { return this.spendingGross; }
+  get totalTaxesPaid(): number { return this.brokerage.totalTaxesPaid + this.avd.totalTaxesPaid; }
+  get totalCapitalGainsRealized(): number { return this.brokerage.totalCapitalGainsRealized + this.avd.totalCapitalGainsRealized; }
+  get brokerageFinalValue(): number { return this.brokerage.portfolioValue + this.pensionCash; }
+  get pensionFinalValue(): number { return this.avd.portfolioValue; }
+  get brokerageTaxesPaid(): number { return this.brokerage.totalTaxesPaid; }
+  get pensionTaxesPaid(): number { return this.avd.totalTaxesPaid; }
+  get stateSubsidiesReceived(): number { return this.avd.totalZulagen; }
+  get extraTaxRefundsReceived(): number { return this.avd.totalExtraTaxRefunds; }
+
+  addInitialAmount(amount: number): void { this.brokerage.addContribution(amount, true, 1); }
+
+  private otherIncome(index: number): number {
+    const base = Math.max(0, this.params.otherRetirementIncome ?? 0);
+    return this.params.useRealWithdrawal ? base * (1 + this.params.inflation / 100) ** index : base;
+  }
+  private payPension(age: number, year: number, otherIncome: number, factor: number): WithdrawalResult {
+    if (age < this.payoutAge) return EMPTY;
+    this.avd.preparePayout(age, year, this.payoutEndAge, (this.params.deLumpSumPercent ?? 0) / 100);
+    return this.avd.withdrawGross(this.avd.scheduledGross, otherIncome, factor);
   }
 
-  get portfolioValue(): number {
-    return this.brokerage.portfolioValue + this.avd.portfolioValue;
-  }
-  get totalContributions(): number {
-    return this.brokerage.totalContributions + this.avd.totalContributions;
-  }
-  get totalWithdrawals(): number {
-    return this.brokerage.totalWithdrawals + this.avd.totalWithdrawals;
-  }
-  get totalTaxesPaid(): number {
-    return this.brokerage.totalTaxesPaid + this.avd.totalTaxesPaid;
-  }
-  get totalCapitalGainsRealized(): number {
-    return this.brokerage.totalCapitalGainsRealized + this.avd.totalCapitalGainsRealized;
-  }
-  get brokerageFinalValue(): number {
-    return this.brokerage.portfolioValue;
-  }
-  get pensionFinalValue(): number {
-    return this.avd.portfolioValue;
-  }
-  get brokerageTaxesPaid(): number {
-    return this.brokerage.totalTaxesPaid;
-  }
-  get pensionTaxesPaid(): number {
-    return this.avd.totalTaxesPaid;
-  }
-  get stateSubsidiesReceived(): number {
-    return this.avd.totalZulagen;
-  }
-  get extraTaxRefundsReceived(): number {
-    return this.avd.totalExtraTaxRefunds;
-  }
-
-  addInitialAmount(amount: number): void {
-    if (amount > 0) this.brokerage.addContribution(amount);
-  }
-
-  onAccumulationYear(annualReturn: number, contribution: number, yearIndex: number): void {
-    const startYear = this.params.startYear ?? 2027;
-    const calendarYear = startYear + yearIndex;
-    const limitFactor = taxLimitFactor(this.params, yearIndex);
-
-    this.brokerage.startNewTaxYear(limitFactor);
-    this.avd.startNewTaxYear();
-
-    // 1) Annual returns + 2) Annual Vorabpauschale on ordinary brokerage (AVD is exempt)
-    const basiszins = basiszinsForYear(calendarYear);
-    this.brokerage.accrueYearFast(annualReturn, basiszins, this.accProfile);
+  onAccumulationYear(annualReturn: number, contribution: number, yearIndex: number, assetReturns?: readonly number[]): void {
+    const year = (this.params.startYear ?? 2027) + yearIndex;
+    const age = (this.params.currentAge ?? 30) + yearIndex;
+    const factor = taxLimitFactor(this.params, yearIndex);
+    this.avd.startNewTaxYear(year, age);
+    // Accumulation earnings are unknown: retain withholding rather than assume zero other income.
+    this.brokerage.startNewTaxYear(factor, year);
+    this.brokerage.accrueYearFast(annualReturn, basiszinsForYear(year), this.accProfile, assetReturns);
     this.avd.applyReturn(annualReturn);
-
-    // 3) End-of-year contribution split between AVD and ordinary brokerage (zero-allocation hot path)
-    if (contribution > 0) {
-      if (calendarYear < 2027) {
-        this.brokerage.addContribution(contribution);
-      } else {
-        const maxCap = 6840 * limitFactor;
-        const desiredAvd =
-          this.params.contributionSplitMode === 'manual'
-            ? Math.max(0, this.params.manualAvdContribution ?? 1800)
-            : contribution;
-        const avdOwn = Math.min(contribution, desiredAvd, maxCap);
-        let brokContrib = contribution - avdOwn;
-        if (avdOwn > 0) {
-          brokContrib += this.avd.addContributionFast(
-            avdOwn,
-            this.params.childrenCount ?? 0,
-            this.params.accumulationMarginalTaxRate ?? 35,
-            limitFactor,
-          );
-        }
-        if (brokContrib > 0) {
-          this.brokerage.addContribution(brokContrib);
-        }
+    const pension = this.payPension(age, year, this.otherIncome(yearIndex), factor);
+    if (pension.netWithdrawal > 0) this.brokerage.addContribution(pension.netWithdrawal, false);
+    const split = splitAnnualContribution(contribution, year, this.params.contributionSplitMode,
+      this.params.manualAvdContribution ?? 1800, factor);
+    let brokerage = split.brokerageContribution;
+    if (split.avdOwnContribution > 0 && !this.avd.isPayingOut) {
+      let children = 0;
+      for (let i = 0; i < (this.params.childrenCount ?? 0); i++) {
+        if (yearIndex < (this.params.deChildEligibilityYears?.[i] ?? 18)) children++;
       }
-    }
+      const result = this.avd.addContribution(split.avdOwnContribution, children,
+        this.params.accumulationMarginalTaxRate ?? 35, factor, this.params.deSubsidyEligible ?? true, age);
+      brokerage += result.excessContribution;
+      if (deParams.altersvorsorgedepot.guenstigerpruefung.reinvestTaxRefundInBrokerage) {
+        this.brokerage.addContribution(result.extraTaxRefund, false);
+      }
+    } else brokerage += split.avdOwnContribution;
+    this.brokerage.addContribution(brokerage);
   }
 
-  applyRetirementReturn(annualReturn: number, yearIndex: number): number {
-    const startYear = this.params.startYear ?? 2027;
-    const totalYearIndex = Math.trunc(this.params.yearsToRetirement) + yearIndex;
-    const limitFactor = taxLimitFactor(this.params, totalYearIndex);
-
-    this.brokerage.startNewTaxYear(limitFactor);
-    this.avd.startNewTaxYear();
-
-    const basiszins = basiszinsForYear(startYear + totalYearIndex);
-    this.brokerage.accrueYearFast(annualReturn, basiszins, this.retProfile);
+  applyRetirementReturn(annualReturn: number, yearIndex: number, assetReturns?: readonly number[]): number {
+    if (this.pensionCash > 0) this.brokerage.addContribution(this.pensionCash, false);
+    this.pensionCash = 0;
+    const index = Math.trunc(this.params.yearsToRetirement) + yearIndex;
+    const year = (this.params.startYear ?? 2027) + index;
+    const age = (this.params.currentAge ?? 30) + index;
+    const factor = taxLimitFactor(this.params, index);
+    const other = this.otherIncome(index);
+    this.avd.startNewTaxYear(year, age);
+    this.brokerage.startNewTaxYear(factor, year, other);
+    this.brokerage.accrueYearFast(annualReturn, basiszinsForYear(year), this.retProfile, assetReturns);
     this.avd.applyReturn(annualReturn);
+    this.pensionPayment = this.payPension(age, year, other, factor);
+    this.pensionCash = this.pensionPayment.netWithdrawal;
+    this.brokerage.setOtherIncome(other + this.avd.taxablePayoutThisYear);
     return this.portfolioValue;
   }
 
-  withdraw(requestedNetAmount: number, yearIndex = 0): WithdrawalResult {
-    if (requestedNetAmount <= 0 || this.portfolioValue <= 0) {
-      return { grossWithdrawal: 0, netWithdrawal: 0, capitalGains: 0, taxesOwed: 0, costBasisSold: 0 };
-    }
-
-    const totalYearIndex = Math.trunc(this.params.yearsToRetirement) + yearIndex;
-    const limitFactor = taxLimitFactor(this.params, totalYearIndex);
-    const age = (this.params.currentAge ?? 30) + totalYearIndex;
-    const baseOtherIncome = this.params.otherRetirementIncome ?? 0;
-    const otherIncome =
-      baseOtherIncome > 0 && this.params.useRealWithdrawal
-        ? baseOtherIncome * (1 + this.params.inflation / 100) ** totalYearIndex
-        : baseOtherIncome;
-
-    const avdEligible = age >= this.avd.minPayoutAge && this.avd.portfolioValue > 0;
-    if (!avdEligible) {
-      return this.brokerage.withdrawNet(requestedNetAmount, this.retProfile);
-    }
-    if (this.brokerage.portfolioValue <= 0) {
-      return this.avd.withdrawNet(requestedNetAmount, otherIncome, limitFactor);
-    }
-
-    // Both containers have funds and investor is >= 65: draw proportionally, with automatic spillover if one exhausts
-    const totVal = this.portfolioValue;
-    const avdShare = this.avd.portfolioValue / totVal;
-    const targetAvd = requestedNetAmount * avdShare;
-    const targetBrok = requestedNetAmount - targetAvd;
-
-    let wAvd = this.avd.withdrawNet(targetAvd, otherIncome, limitFactor);
-    let wBrok = this.brokerage.withdrawNet(targetBrok, this.retProfile);
-
-    const gotNet = wAvd.netWithdrawal + wBrok.netWithdrawal;
-    const shortfall = requestedNetAmount - gotNet;
-    if (shortfall > 1e-2) {
-      if (this.brokerage.portfolioValue > 0) {
-        const extra = this.brokerage.withdrawNet(shortfall, this.retProfile);
-        wBrok = mergeWithdrawals(wBrok, extra);
-      } else if (this.avd.portfolioValue > 0) {
-        const extra = this.avd.withdrawNet(shortfall, otherIncome, limitFactor);
-        wAvd = mergeWithdrawals(wAvd, extra);
-      }
-    }
-
-    return mergeWithdrawals(wAvd, wBrok);
+  withdraw(requestedNet: number, _yearIndex = 0): WithdrawalResult {
+    const requested = Math.max(0, requestedNet);
+    const pensionSpent = Math.min(requested, this.pensionCash);
+    const brokerage = this.brokerage.withdrawNet(Math.max(0, requested - pensionSpent), this.retProfile);
+    const surplus = this.pensionCash - pensionSpent;
+    if (surplus > 0) this.brokerage.addContribution(surplus, false);
+    this.pensionCash = 0;
+    const pension = this.pensionPayment;
+    this.pensionPayment = EMPTY;
+    const result = {
+      grossWithdrawal: pensionSpent + pension.taxesOwed + brokerage.grossWithdrawal,
+      netWithdrawal: pensionSpent + brokerage.netWithdrawal,
+      capitalGains: pension.capitalGains + brokerage.capitalGains,
+      taxesOwed: pension.taxesOwed + brokerage.taxesOwed,
+      costBasisSold: pension.costBasisSold + brokerage.costBasisSold,
+    };
+    this.spendingGross += result.grossWithdrawal;
+    return result;
   }
-}
-
-function mergeWithdrawals(a: WithdrawalResult, b: WithdrawalResult): WithdrawalResult {
-  return {
-    grossWithdrawal: a.grossWithdrawal + b.grossWithdrawal,
-    netWithdrawal: a.netWithdrawal + b.netWithdrawal,
-    capitalGains: a.capitalGains + b.capitalGains,
-    taxesOwed: a.taxesOwed + b.taxesOwed,
-    costBasisSold: a.costBasisSold + b.costBasisSold,
-  };
 }

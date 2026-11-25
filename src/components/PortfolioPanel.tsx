@@ -76,7 +76,7 @@ function PhaseEditor({ phase, state, dispatch }: { phase: Phase; state: AppState
         <p className="muted">{t('historical_calibration_note')}</p>
         <ul className="asset-list">
           {assets.map((a, i) => (
-            <AssetRow key={a.name} asset={a} onChange={(patch) => dispatch({ type: 'updateAsset', phase, index: i, patch })} />
+            <AssetRow key={a.name} asset={a} german={state.params.taxCountry === 'de'} onChange={(patch) => dispatch({ type: 'updateAsset', phase, index: i, patch })} />
           ))}
         </ul>
 
@@ -93,7 +93,7 @@ function PhaseEditor({ phase, state, dispatch }: { phase: Phase; state: AppState
   );
 }
 
-function AssetRow({ asset, onChange }: { asset: Asset; onChange: (patch: Partial<Asset>) => void }) {
+function AssetRow({ asset, german, onChange }: { asset: Asset; german: boolean; onChange: (patch: Partial<Asset>) => void }) {
   const { t, assetName } = useI18n();
   const th = useChartTheme();
   const [open, setOpen] = useState(false);
@@ -125,6 +125,18 @@ function AssetRow({ asset, onChange }: { asset: Asset; onChange: (patch: Partial
           <NumberField label={t('volatility_percent')} value={asset.volatility} min={0} step={0.1} decimals={2} onChange={(v) => onChange({ volatility: v })} />
           <NumberField label={t('min_return_percent')} value={asset.min_return} step={1} decimals={2} onChange={(v) => onChange({ min_return: v })} />
           <NumberField label={t('max_return_percent')} value={asset.max_return} step={1} decimals={2} onChange={(v) => onChange({ max_return: v })} />
+          {german && (
+            <>
+              <Select label={t('de_asset_treatment')} help={t('de_asset_treatment_help')}
+                value={asset.germanTaxTreatment ?? 'default'}
+                options={(['default', 'equityFund', 'mixedFund', 'bondFund', 'realEstateFund', 'foreignRealEstateFund', 'cash', 'security', 'goldDelivery'] as const)
+                  .map((value) => ({ value, label: t(('de_wrapper_' + value) as import('../i18n').TranslationKey) }))}
+                onChange={(value) => onChange({ germanTaxTreatment: value === 'default' ? undefined : value })} />
+              <NumberField label={t('de_distribution_yield')} help={t('de_distribution_yield_help')}
+                value={asset.distributionYield ?? 0} min={0} max={100} step={.1} decimals={2}
+                onChange={(value) => onChange({ distributionYield: value })} />
+            </>
+          )}
         </div>
       )}
     </li>

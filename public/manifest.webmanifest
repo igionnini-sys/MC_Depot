@@ -1,6 +1,6 @@
 {
-  "name": "FinRet - Simulatore Monte Carlo",
-  "short_name": "FinRet",
+  "name": "AS_FInance",
+  "short_name": "AS_FInance",
   "description": "Simulazione Monte Carlo per la pianificazione pensionistica",
   "start_url": "./",
   "scope": "./",

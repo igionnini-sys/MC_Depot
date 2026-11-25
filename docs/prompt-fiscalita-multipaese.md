@@ -1,5 +1,7 @@
 # Prompt per l'AI — Modulo fiscale multi-paese (copia/incolla)
 
+> Documento storico della prima implementazione. La revisione del 25 novembre 2026 ha corretto regole, calendario e contabilità: per comportamento attuale, fonti e limiti consultare [README.md](../README.md#fiscalità-tedesca-revisione-del-25-novembre-2026). Gli esempi iniziali di questo documento possono essere superati.
+
 > Usare insieme a [piano-fiscalita-multipaese.md](piano-fiscalita-multipaese.md). Si lavora **un passo alla volta** (Passo N del piano): dare all'AI solo il passo corrente.
 
 ---

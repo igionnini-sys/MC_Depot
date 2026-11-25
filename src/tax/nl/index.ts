@@ -1,4 +1,4 @@
-import { taxLimitFactor } from '../../engine/simulation';
+import { taxLimitFactor } from '../common/limits';
 import type { WithdrawalResult } from '../../engine/taxEngine';
 import type { Asset, SimulationParams } from '../../engine/types';
 import nlParams from '../params/nl.json';

@@ -11,20 +11,13 @@ import { mean, max, min, percentile, std } from './stats';
 import { computePortfolioTaxProfile, type PortfolioTaxProfile } from '../tax/de';
 import { computeNlPortfolioCashShare } from '../tax/nl';
 import { createTaxSession } from '../tax/registry';
-import type { Asset, SimulationParams, SimulationRequest, SimulationResults, SummaryStats, TaxAnalysis, TaxDetails } from './types';
+export { taxLimitFactor } from '../tax/common/limits';
+import type { Asset, SimulationRequest, SimulationResults, SummaryStats, TaxAnalysis, TaxDetails } from './types';
 
 /**
  * Multiplier for fixed statutory tax limits (allowances, caps, brackets) at `yearFromStart` (0 = first year).
  * Returns 1 when `indexTaxLimitsToInflation` is false/omitted; otherwise compounds by `taxLimitsInflationRate ?? inflation`.
  */
-export function taxLimitFactor(
-  p: Pick<SimulationParams, 'inflation' | 'indexTaxLimitsToInflation' | 'taxLimitsInflationRate'>,
-  yearFromStart: number,
-): number {
-  if (!p.indexTaxLimitsToInflation || yearFromStart <= 0) return 1;
-  const rate = (p.taxLimitsInflationRate ?? p.inflation) / 100;
-  return (1 + rate) ** yearFromStart;
-}
 
 interface PhaseData {
   mean: number[];
@@ -71,6 +64,7 @@ export function correlationSubmatrix(allNames: string[], full: number[][], names
 }
 
 interface SingleResult {
+  shortfallYears: number;
   accumulationNominal: number;
   accumulationReal: number;
   final: number;
@@ -82,6 +76,9 @@ export type ProgressFn = (done: number, total: number) => void;
 
 export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): SimulationResults {
   const { params: p, accumulationAssets, retirementAssets, correlation } = req;
+  if (p.taxCountry === 'de' && (p.startYear ?? 2027) < 2025) {
+    throw new RangeError('German annual tax tables are supported from 2025. Select a start year of 2025 or later.');
+  }
   const useCorr = !!correlation?.enabled;
   const accCorr = useCorr ? correlationSubmatrix(correlation!.assets, correlation!.matrix, accumulationAssets.map((a) => a.name)) : null;
   const retCorr = useCorr ? correlationSubmatrix(correlation!.assets, correlation!.matrix, retirementAssets.map((a) => a.name)) : null;
@@ -95,6 +92,8 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
   const normal = createNormal(createRng(req.seed));
   const n = p.nSimulations;
   const out = {
+    success: new Uint8Array(n),
+    shortfallYears: new Uint8Array(n),
     accumulation: new Float64Array(n),
     accumulationNominal: new Float64Array(n),
     final: new Float64Array(n),
@@ -115,6 +114,8 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
   for (let s = 0; s < n; s++) {
     if (onProgress && s % step === 0) onProgress(s, n);
     const r = simulateOne(p, acc, ret, normal, accTaxProfile, retTaxProfile, accCashShare, retCashShare);
+    out.success[s] = r.shortfallYears === 0 ? 1 : 0;
+    out.shortfallYears[s] = r.shortfallYears;
     out.accumulation[s] = r.accumulationReal;
     out.accumulationNominal[s] = r.accumulationNominal;
     out.final[s] = r.final;
@@ -178,6 +179,7 @@ function yearReturn(d: PhaseData, normal: () => number, z: number[], corr: numbe
     const raw = d.mean[i] + d.vol[i] * corr[i];
     const capped = Math.max(Math.min(raw, d.maxR[i]), d.minR[i]);
     total += (capped - d.ter[i]) * d.alloc[i];
+    corr[i] = capped - d.ter[i];
   }
   return total;
 }
@@ -204,7 +206,7 @@ function simulateOne(
 
   // Accumulation: returns → annual taxes → end-of-year contribution.
   for (let y = 0; y < yearsAcc; y++) {
-    tax.onAccumulationYear(yearReturn(acc, normal, zA, cA), contribution, y);
+    tax.onAccumulationYear(yearReturn(acc, normal, zA, cA), contribution, y, cA);
     if (p.adjustContributionInflation) contribution *= 1 + inflation;
   }
 
@@ -214,36 +216,48 @@ function simulateOne(
   let totalNet = 0;
   let withdrawals = 0;
   let taxSum = 0;
+  let lastNetWithdrawal = 0;
+  let shortfallYears = 0;
   for (let y = 0; y < yearsRet; y++) {
+    const taxBeforeYear = tax.totalTaxesPaid;
     const nominal = yearReturn(ret, normal, zR, cR);
-    const value = tax.applyRetirementReturn(nominal, y);
-    if (value <= 0) break;
+    const value = tax.applyRetirementReturn(nominal, y, cR);
+    if (value <= 0) {
+      taxSum += tax.totalTaxesPaid - taxBeforeYear;
+      if (p.withdrawal > 0) shortfallYears += yearsRet - y;
+      break;
+    }
 
     const deflator = (1 + inflation) ** (p.yearsToRetirement + y);
     const amount = p.useRealWithdrawal ? p.withdrawal * deflator : p.withdrawal;
     const w = tax.withdraw(amount, y);
+    // The historical simplified regime accepts a gross target; country regimes accept net.
+    const delivered = (p.taxCountry ?? 'simplified') === 'simplified' ? w.grossWithdrawal : w.netWithdrawal;
+    if (delivered + 0.01 < amount) shortfallYears++;
     totalNet += p.useRealWithdrawal ? w.netWithdrawal / deflator : w.netWithdrawal;
-    taxSum += w.taxesOwed;
-    withdrawals++;
-    if (tax.portfolioValue <= 0) break;
+    taxSum += tax.totalTaxesPaid - taxBeforeYear;
+    if (w.grossWithdrawal > 0) withdrawals++;
+    if (y === yearsRet - 1) lastNetWithdrawal = w.netWithdrawal;
+    if (tax.portfolioValue <= 0) {
+      if (p.withdrawal > 0) shortfallYears += yearsRet - y - 1;
+      break;
+    }
   }
 
   return {
+    shortfallYears,
     accumulationNominal,
     accumulationReal,
     final: tax.portfolioValue,
-    avgNetWithdrawal: withdrawals > 0 ? totalNet / withdrawals : p.withdrawal,
+    avgNetWithdrawal: yearsRet > 0 ? totalNet / yearsRet : 0,
     tax: {
       totalContributions: tax.totalContributions,
       totalWithdrawals: tax.totalWithdrawals,
       totalTaxesPaid: tax.totalTaxesPaid,
       totalCapitalGainsRealized: tax.totalCapitalGainsRealized,
-      averageAnnualTax: withdrawals > 0 ? taxSum / withdrawals : 0,
+      averageAnnualTax: yearsRet > 0 ? taxSum / yearsRet : 0,
       totalYearsWithWithdrawals: withdrawals,
-      finalWithdrawal:
-        p.useRealWithdrawal && p.yearsRetired > 0
-          ? p.withdrawal * (1 + inflation) ** (p.yearsToRetirement + p.yearsRetired - 1)
-          : p.withdrawal,
+      finalWithdrawal: lastNetWithdrawal,
       brokerageFinalValue: tax.brokerageFinalValue,
       pensionFinalValue: tax.pensionFinalValue,
       brokerageTaxesPaid: tax.brokerageTaxesPaid,

@@ -24,7 +24,7 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
           <NumberField label={t('years_to_retirement')} value={p.yearsToRetirement} min={0} max={99} step={1} onChange={(v) => set('yearsToRetirement')(Math.round(v))} />
           <NumberField label={t('years_retired')} value={p.yearsRetired} min={0} max={99} step={1} onChange={(v) => set('yearsRetired')(Math.round(v))} />
           <NumberField label={t('current_age')} help={t('current_age_help')} value={p.currentAge ?? 30} min={18} max={90} step={1} onChange={(v) => set('currentAge')(Math.round(v))} />
-          <NumberField label={t('start_year')} help={t('start_year_help')} value={p.startYear ?? 2027} min={2020} max={2100} step={1} onChange={(v) => set('startYear')(Math.round(v))} />
+          <NumberField label={t('start_year')} help={t('start_year_help')} value={p.startYear ?? 2027} min={p.taxCountry === 'de' ? 2025 : 2020} max={2100} step={1} onChange={(v) => set('startYear')(Math.round(v))} />
           <NumberField label={t('inflation')} value={p.inflation} min={0} max={10} step={0.1} decimals={2} onChange={set('inflation')} />
         </div>
         <Switch
@@ -110,6 +110,31 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
               decimals={1}
               onChange={set('accumulationMarginalTaxRate')}
             />
+            {p.taxCountry === 'de' && (
+              <>
+                <Switch label={t('de_subsidy_eligible')} help={t('de_subsidy_eligible_help')}
+                  checked={p.deSubsidyEligible ?? true} onChange={set('deSubsidyEligible')} />
+                {Array.from({ length: Math.max(0, p.childrenCount ?? 0) }, (_, i) => (
+                  <NumberField key={i} label={t('de_child_years', i + 1)} help={t('de_child_years_help')}
+                    value={p.deChildEligibilityYears?.[i] ?? 18} min={0} max={25} step={1}
+                    onChange={(value) => dispatch({ type: 'param', key: 'deChildEligibilityYears',
+                      value: Array.from({ length: p.childrenCount ?? 0 }, (_, j) => j === i ? Math.round(value) : p.deChildEligibilityYears?.[j] ?? 18) })} />
+                ))}
+                <Switch label={t('de_early_pension')} help={t('de_early_pension_help')}
+                  checked={p.deStatutoryPensionAge !== undefined}
+                  onChange={(enabled) => dispatch({ type: 'param', key: 'deStatutoryPensionAge', value: enabled ? 63 : undefined })} />
+                {p.deStatutoryPensionAge !== undefined && (
+                  <NumberField label={t('de_statutory_pension_age')} value={p.deStatutoryPensionAge} min={18} max={65} step={1}
+                    onChange={(value) => set('deStatutoryPensionAge')(Math.round(value))} />
+                )}
+                <NumberField label={t('de_payout_start')} value={p.dePayoutStartAge ?? 65}
+                  min={p.deStatutoryPensionAge ?? 65} max={70} step={1} onChange={(v) => set('dePayoutStartAge')(Math.round(v))} />
+                <NumberField label={t('de_payout_end')} help={t('de_payout_end_help')} value={p.dePayoutEndAge ?? 85}
+                  min={85} max={120} step={1} onChange={(v) => set('dePayoutEndAge')(Math.round(v))} />
+                <NumberField label={t('de_lump_sum')} value={p.deLumpSumPercent ?? 0}
+                  min={0} max={30} step={1} onChange={set('deLumpSumPercent')} />
+              </>
+            )}
             <NumberField
               label={t('other_retirement_income')}
               help={t('other_retirement_income_help')}

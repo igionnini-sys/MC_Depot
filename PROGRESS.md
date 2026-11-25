@@ -1,7 +1,7 @@
 # FinRet — Avanzamento del progetto
 
 > File di avanzamento separato. Aggiornarlo a ogni passo (stato, decisioni, problemi aperti).
-> Ultimo aggiornamento: **2026-10-29**
+> Ultimo aggiornamento: **2026-11-25**
 
 ## Obiettivo
 
@@ -45,7 +45,7 @@ mantenendo inizialmente **le stesse funzionalità** con un'interfaccia nuova.
 
 #### Verifica di parità (profilo Moderato, 40+25 anni, 6.000 €/anno, prelievo reale 12.000 €, 5.000 simulazioni)
 
-| Metrica | Python originale | FinRet | 
+| Metrica | Python originale | FinRet |
 |---|---|---|
 | Tasso di successo (indip.) | 78,1% | 78,3% |
 | Mediana accumulo nominale | 1.068.144 € | 1.060.525 € |
@@ -149,3 +149,7 @@ FinRet/
 - **2026-10-29** — Fase 4, Passo 5 completato: modulo fiscale Italia (`src/tax/params/it.json`, `src/tax/it/index.ts`, `src/tax/it/it.test.ts`), conto titoli ordinario (26% capital gain + bollo 0,20% annuo) e fondo pensione complementare D.Lgs. 252/2005 (deducibilità fino a 5.164,57 €/anno e tassazione agevolato decumulo 15% → 9%), attivato in UI e nei risultati (29/29 test verdi).
 - **2026-10-29** — Fase 4, Passo 6 completato: modulo fiscale Paesi Bassi Box 3 (`src/tax/params/nl.json`, `src/tax/nl/index.ts`, `src/tax/nl/nl.test.ts`), tassazione annuale sul rendimento presunto differenziato per categoria di asset (`Cash` vs altri investimenti), franchigia `heffingsvrij vermogen` singolo/coppia indicizzabile, prelievi in pensione esenti da capital gain alla vendita, banner `verified: false` per la normativa Box 3 in evoluzione (34/34 test verdi).
 - **2026-10-29** — Fase 4, Passo 7 completato (Fase 4 conclusa): aggiunti disclaimer fiscali multi-paese nella sezione Informazioni/Disclaimer (`App.tsx`, `translations.ts`), aggiornati `README.md`, `PROGRESS.md` e `NEXT_STEPS.md`.
+
+- **2026-11-25** — Correzioni della review tedesca: successo basato sui prelievi effettivamente finanziati, media sul pensionamento completo, parametri ESt/Soli 2025–2026 e Basiszins 2026 verificati; AVD con deduzione corretta, requisiti e scadenza Zulagen, rimborso reinvestito, capitale agevolato/non agevolato distinto e piano di erogazione. Deposito con lotti FIFO per strumento, rendimenti separati, perdite riportabili, interessi/distribuzioni, ribilanciamenti tassati, Vorabpauschale nell'anno successivo, finanziamento delle imposte con vendite e Günstigerprüfung in pensione. Aggiunti 31 test di regressione e opzioni fiscali IT/EN. Il gross-up usa iterazione a punto fisso per rispettare gli arrotondamenti, mantenendo il benchmark del caso tedesco a un asset sotto 500 ms per 10.000 simulazioni.
+
+Validazione della revisione: **85/85 test passati**, build TypeScript/Vite riuscita; benchmark tedesco a un asset **375 ms per 10.000 simulazioni** nell'ultima esecuzione. Verificati inoltre il rendering server di parametri e risultati IT, le nuove traduzioni e 1.000 simulazioni con il portafoglio predefinito (risultati finiti e non negativi).

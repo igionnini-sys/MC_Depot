@@ -1,4 +1,4 @@
-import { taxLimitFactor } from '../../engine/simulation';
+import { taxLimitFactor } from '../common/limits';
 import type { WithdrawalResult } from '../../engine/taxEngine';
 import type { SimulationParams } from '../../engine/types';
 import { grossUpPiecewiseLinear } from '../grossUp';

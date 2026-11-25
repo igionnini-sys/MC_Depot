@@ -1,5 +1,5 @@
 // Offline support: network-first for pages, cache-first for hashed build assets.
-const CACHE = 'finret-v1';
+const CACHE = 'finret-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

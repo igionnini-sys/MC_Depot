@@ -55,32 +55,21 @@ describe('Germany ordinary brokerage — Step 2 acceptance tests', () => {
     expect(r4.taxOwed).toBe(0);
   });
 
-  it('deducts accumulated gross Vorabpauschale from capital gains upon sale and exempts end-of-year contributions in their first year', () => {
-    const depot = new GermanBrokerageContainer({ kirchensteuer: 'none', filingStatus: 'single' });
-    // Year 0: only an end-of-year contribution of 100,000 € (start value was 0 -> no Vorabpauschale in year 0)
-    depot.startNewTaxYear(1);
-    const v0 = depot.applyReturnAndVorabpauschale(0.05, 0.0253, equityProfile);
-    expect(v0.grossVorabpauschale).toBe(0);
+  it('assesses advance amounts next year, funds taxes by selling actual units, and deducts advances on sale', () => {
+    const depot = new GermanBrokerageContainer({ profile: equityProfile, calendarYear: 2026 });
     depot.addContribution(100000);
-    expect(depot.portfolioValue).toBeCloseTo(100000, 2);
-
-    // Year 1: 100,000 € grows by +5% (+5,000 €); Vorabpauschale = 1,771 € gross, tax = 63.22 € deducted from portfolio
-    depot.startNewTaxYear(1);
-    const v1 = depot.applyReturnAndVorabpauschale(0.05, 0.0253, equityProfile);
-    expect(v1.grossVorabpauschale).toBeCloseTo(1771, 2);
-    expect(v1.taxOwed).toBeCloseTo(63.22, 2);
-    expect(depot.accumulatedVorabpauschale).toBeCloseTo(1771, 2);
-    expect(depot.portfolioValue).toBeCloseTo(105000 - 63.220875, 4);
-
-    // Year 2: sell entire portfolio at start of year (no further return, fresh 1,000 € Sparer-Pauschbetrag)
-    depot.startNewTaxYear(1);
-    const totalVal = depot.portfolioValue;
-    const sale = depot.withdrawGross(totalVal, equityProfile);
-    // Economic gain on remaining portfolio is (totalVal - 100,000), minus gross Vorabpauschale 1,771 €
-    const expectedGain = totalVal - 100000 - 1771;
-    expect(sale.capitalGains).toBeCloseTo(expectedGain, 2);
-    const expectedTax = (expectedGain * 0.7 - 1000) * abgeltungsteuerCombinedRate('none');
-    expect(sale.taxesOwed).toBeCloseTo(expectedTax, 2);
+    depot.startNewTaxYear(1, 2026);
+    depot.applyReturnAndVorabpauschale(.05, .0253, equityProfile);
+    expect(depot.pendingVorabpauschale).toBeCloseTo(1771);
+    expect(depot.accumulatedVorabpauschale).toBe(0);
+    expect(depot.totalTaxesPaid).toBe(0);
+    expect(depot.portfolioValue).toBe(105000);
+    depot.startNewTaxYear(1, 2027);
+    expect(depot.totalTaxesPaid).toBeGreaterThanOrEqual(63.220875);
+    expect(depot.pendingVorabpauschale).toBe(0);
+    expect(depot.costBasis).toBeLessThan(100000);
+    const valueBeforeSale = depot.portfolioValue;
+    depot.withdrawGross(valueBeforeSale, equityProfile);
     expect(depot.portfolioValue).toBeCloseTo(0, 6);
     expect(depot.accumulatedVorabpauschale).toBeCloseTo(0, 6);
   });

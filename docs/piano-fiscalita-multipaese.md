@@ -1,5 +1,7 @@
 # Piano di lavoro — Fiscalità multi-paese (Germania → Italia → Paesi Bassi)
 
+> Documento storico della prima implementazione. La revisione del 25 novembre 2026 ha corretto regole, calendario e contabilità: per comportamento attuale, fonti e limiti consultare [README.md](../README.md#fiscalità-tedesca-revisione-del-25-novembre-2026). Gli esempi iniziali di questo documento possono essere superati.
+
 Stato: **da approvare**. Si procede un passo alla volta; dopo ogni passo si aggiorna `PROGRESS.md`.
 Il prompt operativo per l'AI è in [prompt-fiscalita-multipaese.md](prompt-fiscalita-multipaese.md).
 

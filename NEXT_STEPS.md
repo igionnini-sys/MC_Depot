@@ -1,6 +1,6 @@
 # Prossimi passi — da dove riprendere
 
-Ultimo aggiornamento: **2026-10-29**. Stato: **Fasi 1, 2 (punti 1–3) e 4 (Passi 0–7) completate** (Germania, Italia e Paesi Bassi completi in motore, UI, test e documentazione).
+Ultimo aggiornamento: **2026-11-25**. Stato: **Fasi 1, 2 (punti 1–3) e 4 (Passi 0–7) completate** (Germania, Italia e Paesi Bassi completi in motore, UI, test e documentazione).
 
 Documenti: [PROGRESS.md](PROGRESS.md) · [docs/piano-fiscalita-multipaese.md](docs/piano-fiscalita-multipaese.md) · [docs/prompt-fiscalita-multipaese.md](docs/prompt-fiscalita-multipaese.md)
 
@@ -26,8 +26,15 @@ Documenti: [PROGRESS.md](PROGRESS.md) · [docs/piano-fiscalita-multipaese.md](do
 8. [x] **Passo 6** — Paesi Bassi (`src/tax/params/nl.json`, `src/tax/nl/index.ts`, `src/tax/nl/nl.test.ts`, 34/34 test verdi).
 9. [x] **Passo 7** — Chiusura: disclaimer fiscali multi-paese nella sezione Informazioni/Disclaimer, aggiornamento di `README.md`, `PROGRESS.md` e `NEXT_STEPS.md`.
 
-## Ancora aperto
+## Dopo la revisione del 25 novembre 2026
 
-- Verificare sul testo di legge definitivo i parametri dell'Altersvorsorgedepot 2027 e quelli annuali (Basiszins, tariffa ESt, bollo, Box 3): restano `verified: false` finché non confermati.
-- Confermare il default della Teilfreistellung per asset (piano §2.6).
-- Trattamento fiscale della quota forfettaria del 30% e base della deduzione nella Günstigerprüfung (da leggere nella norma).
+Le correzioni principali della review sono implementate e coperte da test in `src/tax/de/audit.test.ts`. Le decisioni del 29 ottobre riportate sopra restano il registro storico; parametri in bozza e inversione analitica descritti in quel registro sono superati da questa revisione.
+
+Restano estensioni dichiarate del modello:
+- calcolo completo della dichiarazione in accumulo al posto dell'approssimazione all'aliquota marginale;
+- diritto indiretto del coniuge, più contratti e Riester preesistente;
+- deduzioni individuali Kirchensteuer, franchigie figli nella base Soli e crediti per ritenute estere;
+- operazioni con date giornaliere, migrazione fiscale e successioni;
+- aggiornamenti normativi annuali futuri (Basiszins e tariffe sono proiezioni dopo gli anni verificati).
+
+Gli strumenti richiedono una classificazione fiscale corretta, selezionabile nei parametri avanzati degli asset. Il patrimonio finale conserva le imposte latenti e la Vorabpauschale non ancora fiscalmente percepita: non equivale al netto di una liquidazione completa.

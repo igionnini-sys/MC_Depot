@@ -23,7 +23,7 @@ fi
 
 case "${1:-avvia}" in
 	avvia|start)
-		echo "Avvio FinRet su http://localhost:5173"
+		echo "Avvio AS_FInance su http://localhost:5173"
 		npm run dev -- --open
 		;;
 	test|tests)

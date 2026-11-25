@@ -11,6 +11,10 @@ export interface Asset {
   volatility: number;
   min_return: number;
   max_return: number;
+  /** German legal wrapper; omitted uses the explicitly documented category default. */
+  germanTaxTreatment?: 'equityFund' | 'mixedFund' | 'bondFund' | 'realEstateFund' | 'foreignRealEstateFund' | 'cash' | 'security' | 'goldDelivery';
+  /** Annual distributed income in %, included in (not added to) the total return. */
+  distributionYield?: number;
 }
 
 export interface SimulationParams extends Partial<TaxSettings> {
@@ -87,6 +91,10 @@ export interface TaxAnalysis {
 }
 
 export interface SimulationResults {
+  /** 1 only when every scheduled withdrawal was funded (including exact final depletion). */
+  success: Uint8Array;
+  /** Number of retirement years whose requested withdrawal was not funded. */
+  shortfallYears: Uint8Array;
   /** End-of-accumulation value in today's euros. */
   accumulation: Float64Array;
   /** End-of-accumulation value, nominal. */

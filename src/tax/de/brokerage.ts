@@ -1,481 +1,412 @@
 import type { WithdrawalResult } from '../../engine/taxEngine';
 import type { Asset } from '../../engine/types';
-import { grossUpBisection, grossUpPiecewiseLinear } from '../grossUp';
 import deParams from '../params/de.json';
 import type { FilingStatus, KirchensteuerRate } from '../types';
+import { GermanCapitalIncomeLedger } from './ledger';
 
+export interface AssetTaxRule { rate: number; isFund: boolean }
+export interface PortfolioTaxAsset extends AssetTaxRule {
+  name: string; weight: number; returnIndex: number;
+  treatment: NonNullable<Asset['germanTaxTreatment']>; distributionYield: number;
+}
 export interface PortfolioTaxProfile {
-  /** Weighted Teilfreistellung across the entire portfolio in [0, 1]. */
-  weightedTeilfreistellung: number;
-  /** Share of the portfolio invested in investment funds subject to Vorabpauschale in [0, 1]. */
-  fundShare: number;
-  /** Weighted Teilfreistellung specifically across the fund share in [0, 1]. */
-  fundTeilfreistellung: number;
+  weightedTeilfreistellung: number; fundShare: number; fundTeilfreistellung: number;
+  positions?: readonly PortfolioTaxAsset[];
 }
-
-export interface AssetTaxRule {
-  rate: number;
-  isFund: boolean;
-}
-
 export interface VorabpauschaleResult {
-  basisertrag: number;
-  actualGain: number;
-  grossVorabpauschale: number;
-  afterTeilfreistellung: number;
-  allowanceUsed: number;
-  taxableVorabpauschale: number;
-  taxOwed: number;
+  basisertrag: number; actualGain: number; grossVorabpauschale: number;
+  afterTeilfreistellung: number; allowanceUsed: number; taxableVorabpauschale: number; taxOwed: number;
 }
 
-const EMPTY_WITHDRAWAL: WithdrawalResult = {
-  grossWithdrawal: 0,
-  netWithdrawal: 0,
-  capitalGains: 0,
-  taxesOwed: 0,
-  costBasisSold: 0,
-};
-
-/**
- * Combined German Abgeltungsteuer + Solidaritätszuschlag + optional Kirchensteuer (§ 32d Abs. 1 EStG).
- * Without church tax: 25% * 1.055 = 26.375%.
- * With church tax k: e = 0.25 / (1 + 0.25 * k), total = e * (1 + 0.055 + k).
- */
-export function abgeltungsteuerCombinedRate(kirchensteuer: KirchensteuerRate = 'none'): number {
+export function abgeltungsteuerCombinedRate(church: KirchensteuerRate = 'none'): number {
   const s = deParams.brokerage.abgeltungsteuerRate.value;
-  const soli = deParams.brokerage.solidaritaetszuschlagRate.value;
-  const kMap = deParams.brokerage.kirchensteuerRates;
-  const k = kirchensteuer === '8' ? kMap['8'] : kirchensteuer === '9' ? kMap['9'] : kMap.none;
-  const e = s / (1 + s * k);
-  return e * (1 + soli + k);
+  const k = church === 'none' ? 0 : deParams.brokerage.kirchensteuerRates[church];
+  return s / (1 + s * k) * (1 + deParams.brokerage.solidaritaetszuschlagRate.value + k);
+}
+export function sparerPauschbetragForYear(status: FilingStatus = 'single', factor = 1): number {
+  return deParams.brokerage.sparerPauschbetrag[status] * factor;
+}
+export function basiszinsForYear(year: number, override?: number): number {
+  if (override !== undefined) return override;
+  const table = deParams.brokerage.basiszinsByYear;
+  return (table.years as Record<string, { value: number }>)[year]?.value ?? table.default.value;
 }
 
-/** Annual Sparer-Pauschbetrag (€) for single or couple, optionally scaled by `limitFactor`. */
-export function sparerPauschbetragForYear(filingStatus: FilingStatus = 'single', limitFactor = 1): number {
-  const base =
-    filingStatus === 'couple'
-      ? deParams.brokerage.sparerPauschbetrag.couple
-      : deParams.brokerage.sparerPauschbetrag.single;
-  return base * limitFactor;
+const FUND_RATES = deParams.brokerage.fundExemptions.rates;
+export function computePortfolioTaxProfile(assets: Asset[], overrides?: Record<string, Partial<AssetTaxRule>>): PortfolioTaxProfile {
+  const defaults = deParams.brokerage.teilfreistellungByAsset as Record<string, AssetTaxRule | undefined>;
+  const positions: PortfolioTaxAsset[] = [];
+  const total = assets.reduce((s, a) => s + Math.max(0, a.allocation), 0);
+  let tf = 0, funds = 0, fundTF = 0;
+  assets.forEach((a, returnIndex) => {
+    if (a.allocation <= 0 || total <= 0) return;
+    const d = defaults[a.name];
+    const treatment = a.germanTaxTreatment ?? (a.name === 'Cash' ? 'cash'
+      : d?.isFund === false ? 'security' : (d?.rate ?? 0) >= .3 ? 'equityFund' : 'bondFund');
+    const explicitRate = treatment in FUND_RATES ? FUND_RATES[treatment as keyof typeof FUND_RATES] : 0;
+    const rate = overrides?.[a.name]?.rate ?? explicitRate;
+    const isFund = overrides?.[a.name]?.isFund ?? treatment in FUND_RATES;
+    const weight = a.allocation / total;
+    positions.push({ name: a.name, returnIndex, treatment, weight, rate, isFund, distributionYield: Math.max(0, a.distributionYield ?? 0) / 100 });
+    tf += weight * rate;
+    if (isFund) { funds += weight; fundTF += weight * rate; }
+  });
+  return { weightedTeilfreistellung: tf, fundShare: funds, fundTeilfreistellung: funds > 0 ? fundTF / funds : 0, positions };
 }
 
-const BASE_YEAR = 2000;
-const MAX_YEAR = 2200;
-const DEFAULT_BASISZINS = deParams.brokerage.basiszinsByYear.default.value;
-const BASISZINS_TABLE: Float64Array = (() => {
-  const arr = new Float64Array(MAX_YEAR - BASE_YEAR + 1);
-  arr.fill(DEFAULT_BASISZINS);
-  const years = deParams.brokerage.basiszinsByYear.years as Record<string, { value: number } | undefined>;
-  for (const [k, v] of Object.entries(years)) {
-    const y = Number(k);
-    if (v && y >= BASE_YEAR && y <= MAX_YEAR) {
-      arr[y - BASE_YEAR] = v.value;
-    }
-  }
-  return arr;
-})();
-
-/** Looks up the statutory BMF Basiszins (as decimal, e.g. 0.0253) for `calendarYear` without allocations. */
-export function basiszinsForYear(calendarYear: number, overrideBasiszins?: number): number {
-  if (overrideBasiszins !== undefined) return overrideBasiszins;
-  const idx = (calendarYear | 0) - BASE_YEAR;
-  return idx >= 0 && idx < BASISZINS_TABLE.length ? BASISZINS_TABLE[idx] : DEFAULT_BASISZINS;
-}
-
-/** Computes weighted Teilfreistellung and InvStG fund share from an asset allocation. */
-export function computePortfolioTaxProfile(
-  assets: Asset[],
-  overrides?: Record<string, Partial<AssetTaxRule>>,
-): PortfolioTaxProfile {
-  const defaults = deParams.brokerage.teilfreistellungByAsset as Record<
-    string,
-    { rate: number; isFund: boolean } | undefined
-  >;
-  let totalWeight = 0;
-  let weightedTF = 0;
-  let fundShare = 0;
-  let fundWeightedTF = 0;
-
-  for (let i = 0; i < assets.length; i++) {
-    const a = assets[i];
-    const w = a.allocation / 100;
-    if (w <= 0) continue;
-    const def = defaults[a.name];
-    const ov = overrides?.[a.name];
-    const rate = ov?.rate ?? def?.rate ?? 0;
-    const isFund = ov?.isFund ?? def?.isFund ?? true;
-
-    totalWeight += w;
-    weightedTF += w * rate;
-    if (isFund) {
-      fundShare += w;
-      fundWeightedTF += w * rate;
-    }
-  }
-
-  if (totalWeight <= 0) {
-    return { weightedTeilfreistellung: 0, fundShare: 0, fundTeilfreistellung: 0 };
-  }
-
-  return {
-    weightedTeilfreistellung: weightedTF / totalWeight,
-    fundShare: fundShare / totalWeight,
-    fundTeilfreistellung: fundShare > 0 ? fundWeightedTF / fundShare : 0,
-  };
-}
-
-/**
- * Pure calculation of the annual InvStG Vorabpauschale and resulting tax at year-end.
- * Order of operations (§ 18, § 20 InvStG):
- *   1. Basisertrag = startOfYearFundValue * Basiszins * 0.7
- *   2. grossVorabpauschale = max(0, min(Basisertrag, actualFundGain))
- *   3. Apply Teilfreistellung first: afterTF = grossVorabpauschale * (1 - fundTeilfreistellung)
- *   4. Subtract remaining Sparer-Pauschbetrag
- *   5. Multiply remaining taxable amount by combined Abgeltungsteuer rate
- */
+/** Pure §18 computation; distributions are part of total return, acquisition month is 1..12. */
 export function computeVorabpauschale(
-  startOfYearValue: number,
-  endOfYearValueBeforeContribution: number,
-  basiszins: number,
-  fundShare: number,
-  fundTeilfreistellung: number,
-  allowanceRemaining: number,
-  combinedTaxRate: number,
+  start: number, end: number, basiszins: number, fundShare: number, exemption: number,
+  allowance: number, rate: number, distributions = 0, acquisitionMonth = 1,
 ): VorabpauschaleResult {
-  const factor = deParams.brokerage.basisertragFactor.value;
-  const fShare = Math.max(0, Math.min(1, fundShare));
-  const startFund = Math.max(0, startOfYearValue) * fShare;
-  const actualGain = (endOfYearValueBeforeContribution - startOfYearValue) * fShare;
-
-  if (startFund <= 0 || basiszins <= 0 || actualGain <= 0) {
-    return {
-      basisertrag: 0,
-      actualGain,
-      grossVorabpauschale: 0,
-      afterTeilfreistellung: 0,
-      allowanceUsed: 0,
-      taxableVorabpauschale: 0,
-      taxOwed: 0,
-    };
-  }
-
-  const basisertrag = startFund * basiszins * factor;
-  const grossVorabpauschale = Math.max(0, Math.min(basisertrag, actualGain));
-  const afterTeilfreistellung = grossVorabpauschale * (1 - Math.max(0, Math.min(1, fundTeilfreistellung)));
-  const allowanceUsed = Math.min(Math.max(0, allowanceRemaining), afterTeilfreistellung);
-  const taxableVorabpauschale = afterTeilfreistellung - allowanceUsed;
-  const taxOwed = taxableVorabpauschale * Math.max(0, combinedTaxRate);
-
-  return {
-    basisertrag,
-    actualGain,
-    grossVorabpauschale,
-    afterTeilfreistellung,
-    allowanceUsed,
-    taxableVorabpauschale,
-    taxOwed,
-  };
+  const share = Math.max(0, Math.min(1, fundShare));
+  const basisertrag = Math.max(0, start * share * basiszins * deParams.brokerage.basisertragFactor.value);
+  const actualGain = (end - start) * share + distributions;
+  const gross = Math.max(0, Math.min(basisertrag, actualGain) - distributions)
+    * (13 - Math.max(1, Math.min(12, acquisitionMonth))) / 12;
+  const afterTF = gross * (1 - Math.max(0, Math.min(1, exemption)));
+  const used = Math.min(Math.max(0, allowance), afterTF);
+  return { basisertrag, actualGain, grossVorabpauschale: gross, afterTeilfreistellung: afterTF,
+    allowanceUsed: used, taxableVorabpauschale: afterTF - used, taxOwed: (afterTF - used) * rate };
 }
 
+const EMPTY: WithdrawalResult = { grossWithdrawal: 0, netWithdrawal: 0, capitalGains: 0, taxesOwed: 0, costBasisSold: 0 };
+interface Position {
+  targetWeight: number;
+  key: string; rule: PortfolioTaxAsset; value: number; count: number; head: number;
+  values: Float64Array; bases: Float64Array; vorab: Float64Array; pending: Float64Array;
+  years: Float64Array; months: Float64Array; vpPerEndEuro: number;
+}
 export interface GermanBrokerageOptions {
-  kirchensteuer?: KirchensteuerRate;
-  filingStatus?: FilingStatus;
-  useFifo?: boolean;
-  capacity?: number;
+  kirchensteuer?: KirchensteuerRate; filingStatus?: FilingStatus; useFifo?: boolean;
+  capacity?: number; profile?: PortfolioTaxProfile;
+  calendarYear?: number;
+  accumulationMarginalRate?: number;
 }
 
-/**
- * Stateful German ordinary brokerage container (Depot).
- * Uses flat scalar state by default (proportional method with full loss compensation within the depot),
- * or pre-allocated TypedArrays when `useFifo` is enabled.
- */
+/** FIFO per legal instrument, one shared annual assessment, cash-funded tax payments. */
 export class GermanBrokerageContainer {
   readonly combinedTaxRate: number;
   readonly filingStatus: FilingStatus;
   readonly useFifo: boolean;
-
-  private value = 0;
-  private basis = 0;
-  private vorab = 0;
-  private allowanceRem = 0;
-
-  // Optional FIFO lot buffers (only allocated when useFifo === true)
-  private lotVal: Float64Array | null = null;
-  private lotBas: Float64Array | null = null;
-  private lotVor: Float64Array | null = null;
-  private lotCount = 0;
-  private lotHead = 0;
-
+  private readonly ledger: GermanCapitalIncomeLedger;
+  private readonly capacity: number;
+  private positions: Position[] = [];
+  private profile: PortfolioTaxProfile;
+  private cash = 0;
+  private calendarYear = 2026;
+  private eventMonth = 1;
+  private accrued = false;
+  private lastBasis = 0;
+  private lastGain = 0;
+  private lastPrivate = 0;
+  private lastEconomicGain = 0;
+  private lastGrossVorab = 0;
+  private lastAfterTF = 0;
   totalContributions = 0;
   totalWithdrawals = 0;
   totalTaxesPaid = 0;
   totalCapitalGainsRealized = 0;
 
   constructor(opts: GermanBrokerageOptions = {}) {
-    this.combinedTaxRate = abgeltungsteuerCombinedRate(opts.kirchensteuer ?? 'none');
+    this.calendarYear = opts.calendarYear ?? 2026;
+    const church = opts.kirchensteuer ?? 'none';
+    this.combinedTaxRate = abgeltungsteuerCombinedRate(church);
     this.filingStatus = opts.filingStatus ?? 'single';
-    this.useFifo = !!opts.useFifo;
-    this.allowanceRem = sparerPauschbetragForYear(this.filingStatus, 1);
+    this.useFifo = opts.useFifo ?? true;
+    this.capacity = opts.capacity ?? 128;
+    this.ledger = new GermanCapitalIncomeLedger(this.combinedTaxRate, this.filingStatus, church, opts.accumulationMarginalRate ?? 0);
+    this.profile = opts.profile ?? { weightedTeilfreistellung: .3, fundShare: 1, fundTeilfreistellung: .3 };
+    this.ensurePositions(this.profile);
+  }
 
-    if (this.useFifo) {
-      const cap = opts.capacity ?? 64;
-      this.lotVal = new Float64Array(cap);
-      this.lotBas = new Float64Array(cap);
-      this.lotVor = new Float64Array(cap);
+  private rules(profile: PortfolioTaxProfile): readonly PortfolioTaxAsset[] {
+    return profile.positions ?? [{
+      name: '__portfolio', weight: 1, returnIndex: 0, rate: profile.weightedTeilfreistellung,
+      isFund: profile.fundShare > 0, treatment: profile.fundShare > 0 ? 'equityFund' : 'security', distributionYield: 0,
+    }];
+  }
+  private ensurePositions(profile: PortfolioTaxProfile): void {
+    for (const rule of this.rules(profile)) {
+      const key = rule.name + ':' + rule.treatment;
+      const existing = this.positions.find(p => p.key === key);
+      if (existing) { existing.rule = rule; existing.targetWeight = rule.weight; continue; }
+      // Compatibility for the standalone aggregate-container API before its first return.
+      const initial = this.positions.length === 1 && this.positions[0].rule.name === '__portfolio' && !this.accrued;
+      if (initial && !profile.positions) { this.positions[0].rule = rule; this.positions[0].key = key; this.positions[0].targetWeight = rule.weight; continue; }
+      this.positions.push({ key, rule, targetWeight: rule.weight, value: 0, count: 0, head: 0,
+        values: new Float64Array(this.capacity), bases: new Float64Array(this.capacity),
+        vorab: new Float64Array(this.capacity), pending: new Float64Array(this.capacity),
+        years: new Float64Array(this.capacity), months: new Float64Array(this.capacity), vpPerEndEuro: 0 });
     }
   }
-
+  private weight(position: Position, profile = this.profile): number {
+    if (profile === this.profile) return position.targetWeight;
+    return this.rules(profile).find(r => r.name + ':' + r.treatment === position.key)?.weight ?? 0;
+  }
   get portfolioValue(): number {
-    return this.value;
+    let value = this.cash;
+    for (let i = 0; i < this.positions.length; i++) value += this.positions[i].value;
+    return value;
   }
   get costBasis(): number {
-    return this.basis;
+    let n = this.cash;
+    for (const p of this.positions) for (let i = p.head; i < p.count; i++) n += p.bases[i];
+    return n;
   }
   get accumulatedVorabpauschale(): number {
-    return this.vorab;
+    let n = 0;
+    for (const p of this.positions) for (let i = p.head; i < p.count; i++) n += p.vorab[i];
+    return n;
   }
-  get allowanceRemaining(): number {
-    return this.allowanceRem;
+  get pendingVorabpauschale(): number {
+    let n = 0;
+    for (const p of this.positions) for (let i = p.head; i < p.count; i++) n += p.pending[i];
+    return n;
   }
+  get allowanceRemaining(): number { return this.ledger.allowanceRemaining; }
+  get lossCarryforward(): number { return this.ledger.lossCarryforward; }
 
-  /** Resets the annual Sparer-Pauschbetrag at the start of a new tax year. */
-  startNewTaxYear(limitFactor = 1): void {
-    this.allowanceRem = sparerPauschbetragForYear(this.filingStatus, limitFactor);
+  startNewTaxYear(factor = 1, calendarYear = this.calendarYear + 1, otherIncome?: number): void {
+    this.calendarYear = calendarYear;
+    this.eventMonth = 1;
+    this.accrued = false;
+    this.ledger.startYear(factor, calendarYear, otherIncome);
+    let taxable = 0;
+    for (const p of this.positions) {
+      p.vpPerEndEuro = 0;
+      for (let i = p.head; i < p.count; i++) {
+        p.vorab[i] += p.pending[i];
+        taxable += p.pending[i] * (1 - p.rule.rate);
+        p.pending[i] = 0;
+      }
+    }
+    this.payTax(this.ledger.record(taxable));
   }
-
-  /** Consumes up to `amount` from the remaining annual Sparer-Pauschbetrag and returns the amount used. */
+  setOtherIncome(income: number): void { this.payTax(this.ledger.setOtherIncome(income)); }
   consumeAllowance(amount: number): number {
-    if (amount <= 0 || this.allowanceRem <= 0) return 0;
-    const used = Math.min(this.allowanceRem, amount);
-    this.allowanceRem -= used;
+    const used = Math.min(Math.max(0, amount), this.allowanceRemaining);
+    this.payTax(this.ledger.record(used));
     return used;
   }
 
-  addContribution(amount: number): void {
+  private buy(p: Position, amount: number, month: number): void {
+    if (amount <= 1e-9) return;
+    if (p.count >= p.values.length) {
+      for (const key of ['values', 'bases', 'vorab', 'pending', 'years', 'months'] as const) {
+        const next = new Float64Array(p[key].length * 2);
+        next.set(p[key]); p[key] = next;
+      }
+    }
+    const i = p.count++;
+    p.values[i] = p.bases[i] = amount;
+    p.years[i] = this.calendarYear;
+    p.months[i] = month;
+    p.pending[i] = month === 12 ? amount * p.vpPerEndEuro / 12 : 0;
+    p.value += amount;
+  }
+  addContribution(amount: number, external = true, month = this.accrued ? 12 : 1): void {
     if (amount <= 0) return;
-    this.value += amount;
-    this.basis += amount;
-    this.totalContributions += amount;
-
-    if (this.useFifo && this.lotVal && this.lotBas && this.lotVor) {
-      if (this.lotCount === this.lotVal.length) {
-        const grow = (a: Float64Array) => {
-          const b = new Float64Array(a.length * 2);
-          b.set(a);
-          return b;
-        };
-        this.lotVal = grow(this.lotVal);
-        this.lotBas = grow(this.lotBas);
-        this.lotVor = grow(this.lotVor);
-      }
-      this.lotVal[this.lotCount] = amount;
-      this.lotBas[this.lotCount] = amount;
-      this.lotVor[this.lotCount] = 0;
-      this.lotCount++;
-    }
+    if (external) this.totalContributions += amount;
+    for (const p of this.positions) this.buy(p, amount * this.weight(p), month);
   }
 
-  /**
-   * Applies annual portfolio return and settles the year-end Vorabpauschale tax.
-   * Must be called BEFORE adding the end-of-year contribution so new contributions
-   * do not pay Vorabpauschale in the year they are made.
-   */
-  applyReturnAndVorabpauschale(
-    annualReturn: number,
-    basiszins: number,
-    profile: PortfolioTaxProfile,
-  ): VorabpauschaleResult {
-    const startValue = this.value;
-    const factor = 1 + annualReturn;
-    this.value = Math.max(0, this.value * factor);
-
-    if (this.useFifo && this.lotVal) {
-      for (let i = this.lotHead; i < this.lotCount; i++) {
-        if (this.lotVal[i] > 0) this.lotVal[i] *= factor;
-      }
+  private sell(p: Position, gross: number): void {
+    let rem = Math.min(gross, p.value);
+    const proportional = p.value > 0 ? rem / p.value : 0;
+    for (let i = p.head; i < p.count && rem > 1e-9; i++) {
+      const v = p.values[i];
+      if (v <= 0) continue;
+      const take = this.useFifo ? Math.min(v, rem) : v * proportional;
+      const fraction = take / v;
+      const basis = p.bases[i] * fraction;
+      const raw = take - basis - p.vorab[i] * fraction;
+      this.lastBasis += basis;
+      this.lastEconomicGain += take - basis;
+      if (p.rule.treatment === 'goldDelivery') {
+        // Annual events occur at year end; December acquisitions represent the beginning of December.
+        const heldMonths = (this.calendarYear - p.years[i]) * 12 + this.eventMonth - p.months[i];
+        if (heldMonths <= deParams.brokerage.privateSales.holdingPeriodYears * 12) this.lastPrivate += take - basis;
+      } else this.lastGain += raw * (1 - p.rule.rate);
+      p.values[i] -= take;
+      p.bases[i] -= basis;
+      p.vorab[i] *= 1 - fraction;
+      p.pending[i] *= 1 - fraction;
+      p.value -= take;
+      rem -= take;
+      if (p.values[i] < 1e-8 && i === p.head) p.head++;
     }
+    p.value = Math.max(0, p.value);
+  }
+  private resetSale(): void { this.lastBasis = this.lastGain = this.lastPrivate = this.lastEconomicGain = 0; }
 
-    const res = computeVorabpauschale(
-      startValue,
-      this.value,
-      basiszins,
-      profile.fundShare,
-      profile.fundTeilfreistellung,
-      this.allowanceRem,
-      this.combinedTaxRate,
-    );
-
-    this.allowanceRem -= res.allowanceUsed;
-    this.vorab += res.grossVorabpauschale;
-
-    if (res.taxOwed > 0 && this.value > 0) {
-      const taxPaid = Math.min(this.value, res.taxOwed);
-      const scale = (this.value - taxPaid) / this.value;
-      this.value -= taxPaid;
-      this.totalTaxesPaid += taxPaid;
-
-      if (this.useFifo && this.lotVal) {
-        for (let i = this.lotHead; i < this.lotCount; i++) {
-          this.lotVal[i] *= scale;
-        }
-      }
+  /** Tax funding sells actual units; it never treats a tax payment as a fall in fund NAV. */
+  private payTax(delta: number): void {
+    this.totalTaxesPaid += delta;
+    this.cash -= delta;
+    for (let attempt = 0; this.cash < -1e-7 && attempt < 40; attempt++) {
+      const invested = this.positions.reduce((sum, p) => sum + p.value, 0);
+      if (invested <= 1e-9) break;
+      const gross = Math.min(invested, -this.cash / .6);
+      this.resetSale();
+      for (const p of this.positions) this.sell(p, gross * p.value / invested);
+      this.cash += gross;
+      const extraTax = this.ledger.record(this.lastGain, this.lastPrivate);
+      this.totalCapitalGainsRealized += Math.max(0, this.lastEconomicGain);
+      this.totalTaxesPaid += extraTax;
+      this.cash -= extraTax;
     }
-
-    if (this.useFifo && res.grossVorabpauschale > 0 && this.lotVal && this.lotVor && this.value > 0) {
-      for (let i = this.lotHead; i < this.lotCount; i++) {
-        const w = this.lotVal[i] / this.value;
-        this.lotVor[i] += res.grossVorabpauschale * w;
-      }
-    }
-
-    return res;
+    if (Math.abs(this.cash) < 1e-7) this.cash = 0;
+  }
+  private reinvestCash(): void {
+    if (this.cash <= 1e-8) return;
+    const cash = this.cash;
+    this.cash = 0;
+    this.addContribution(cash, false);
   }
 
-  /** Zero-allocation hot-loop version of `applyReturnAndVorabpauschale` for proportional mode. */
-  accrueYearFast(annualReturn: number, basiszins: number, profile: PortfolioTaxProfile): void {
-    if (this.useFifo) {
-      this.applyReturnAndVorabpauschale(annualReturn, basiszins, profile);
+  rebalanceTo(profile: PortfolioTaxProfile): void {
+    if (profile !== this.profile) {
+      for (const p of this.positions) p.targetWeight = 0;
+      this.ensurePositions(profile);
+      this.profile = profile;
+    }
+    if (this.positions.length === 1 && this.positions[0].targetWeight === 1) {
+      if (this.cash > 1e-8) { this.buy(this.positions[0], this.cash, this.accrued ? 12 : 1); this.cash = 0; }
       return;
     }
-    const startValue = this.value;
-    if (startValue <= 0) return;
-    const endValue = Math.max(0, startValue * (1 + annualReturn));
-    this.value = endValue;
-
-    const fShare = profile.fundShare;
-    if (fShare <= 0 || basiszins <= 0 || endValue <= startValue) return;
-
-    const startFund = startValue * fShare;
-    const actualGain = (endValue - startValue) * fShare;
-    const basisertrag = startFund * basiszins * 0.7;
-    const grossVorab = basisertrag < actualGain ? basisertrag : actualGain;
-    if (grossVorab <= 0) return;
-
-    const afterTF = grossVorab * (1 - profile.fundTeilfreistellung);
-    const allowUsed = this.allowanceRem > 0 ? (this.allowanceRem < afterTF ? this.allowanceRem : afterTF) : 0;
-    this.allowanceRem -= allowUsed;
-    this.vorab += grossVorab;
-
-    const taxable = afterTF - allowUsed;
-    if (taxable > 0) {
-      const taxOwed = taxable * this.combinedTaxRate;
-      const taxPaid = endValue < taxOwed ? endValue : taxOwed;
-      this.value = endValue - taxPaid;
-      this.totalTaxesPaid += taxPaid;
-    }
-  }
-
-  /**
-   * Withdraws a specific GROSS amount from the brokerage container.
-   * Deducts accumulated gross Vorabpauschale from capital gains, applies Teilfreistellung,
-   * uses any remaining Sparer-Pauschbetrag, and compensates losses within the depot.
-   */
-  withdrawGross(requestedGross: number, profile: PortfolioTaxProfile): WithdrawalResult {
-    if (requestedGross <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
-    const gross = Math.min(requestedGross, this.value);
-
-    let basisSold = 0;
-    let vorabUsed = 0;
-
-    if (this.useFifo && this.lotVal && this.lotBas && this.lotVor) {
-      let remToSell = gross;
-      for (let i = this.lotHead; i < this.lotCount && remToSell > 0; i++) {
-        const lv = this.lotVal[i];
-        if (lv <= 0) {
-          if (i === this.lotHead) this.lotHead++;
-          continue;
-        }
-        const take = Math.min(lv, remToSell);
-        const ratio = take / lv;
-        const b = this.lotBas[i] * ratio;
-        const v = this.lotVor[i] * ratio;
-        this.lotVal[i] -= take;
-        this.lotBas[i] -= b;
-        this.lotVor[i] -= v;
-        basisSold += b;
-        vorabUsed += v;
-        remToSell -= take;
-        if (this.lotVal[i] <= 1e-9 && i === this.lotHead) this.lotHead++;
+    // Tax on sales changes target values; converge before buying any replacement units.
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const total = this.portfolioValue;
+      this.resetSale();
+      let sold = 0;
+      for (const p of this.positions) {
+        const amount = Math.max(0, p.value - total * this.weight(p));
+        if (amount > .001) { this.sell(p, amount); sold += amount; }
       }
-      this.value = Math.max(0, this.value - gross);
-      this.basis = Math.max(0, this.basis - basisSold);
-      this.vorab = Math.max(0, this.vorab - vorabUsed);
-    } else {
-      const ratio = Math.min(1, gross / this.value);
-      basisSold = this.basis * ratio;
-      vorabUsed = this.vorab * ratio;
-      this.value = Math.max(0, this.value - gross);
-      this.basis = Math.max(0, this.basis - basisSold);
-      this.vorab = Math.max(0, this.vorab - vorabUsed);
+      if (sold <= .001) break;
+      this.totalCapitalGainsRealized += Math.max(0, this.lastEconomicGain);
+      this.cash += sold;
+      this.payTax(this.ledger.record(this.lastGain, this.lastPrivate));
     }
-
-    // Economic gain minus already-taxed gross Vorabpauschale (with loss compensation across the depot)
-    const rawGain = gross - basisSold - vorabUsed;
-    const positiveGain = Math.max(0, rawGain);
-    const afterTF = positiveGain * (1 - Math.max(0, Math.min(1, profile.weightedTeilfreistellung)));
-    const allowUsed = this.consumeAllowance(afterTF);
-    const taxableGain = afterTF - allowUsed;
-    const taxesOwed = taxableGain * this.combinedTaxRate;
-
-    this.totalWithdrawals += gross;
-    this.totalTaxesPaid += taxesOwed;
-    this.totalCapitalGainsRealized += positiveGain;
-
-    return {
-      grossWithdrawal: gross,
-      netWithdrawal: Math.max(0, gross - taxesOwed),
-      capitalGains: positiveGain,
-      taxesOwed,
-      costBasisSold: basisSold,
-    };
+    const total = this.portfolioValue;
+    for (const p of this.positions) {
+      const amount = Math.min(Math.max(0, this.cash), Math.max(0, total * this.weight(p) - p.value));
+      this.buy(p, amount, this.accrued ? 12 : 1);
+      this.cash -= amount;
+    }
   }
 
-  /**
-   * Withdraws enough gross amount to deliver `targetNet` after German capital gains taxes.
-   * If the portfolio cannot cover `targetNet`, withdraws the entire remaining portfolio.
-   */
-  withdrawNet(targetNet: number, profile: PortfolioTaxProfile): WithdrawalResult {
-    if (targetNet <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
-
-    if (!this.useFifo) {
-      const netDepotGain = Math.max(0, this.value - this.basis - this.vorab);
-      const gainRatio = this.value > 0 ? netDepotGain / this.value : 0;
-      const effectiveGainRatio = gainRatio * (1 - Math.max(0, Math.min(1, profile.weightedTeilfreistellung)));
-      const gross = grossUpPiecewiseLinear(
-        targetNet,
-        this.value,
-        effectiveGainRatio,
-        this.allowanceRem,
-        this.combinedTaxRate,
-      );
-      return this.withdrawGross(gross, profile);
+  accrueYearFast(annualReturn: number, basiszins: number, profile: PortfolioTaxProfile, assetReturns?: readonly number[]): void {
+    this.rebalanceTo(profile);
+    let income = 0;
+    this.lastGrossVorab = this.lastAfterTF = 0;
+    for (const p of this.positions) {
+      const r = assetReturns?.[p.rule.returnIndex] ?? annualReturn;
+      const yieldRate = p.rule.treatment === 'cash' ? Math.max(0, r) : p.rule.distributionYield;
+      const priceFactor = Math.max(0, 1 + r - yieldRate);
+      const start = p.value;
+      const distribution = start * yieldRate;
+      this.cash += distribution;
+      income += distribution * (1 - p.rule.rate);
+      p.value = 0;
+      const vpRate = p.rule.isFund
+        ? Math.max(0, Math.min(Math.max(0, basiszins) * deParams.brokerage.basisertragFactor.value, r) - yieldRate) : 0;
+      p.vpPerEndEuro = priceFactor > 0 ? vpRate / priceFactor : 0;
+      for (let i = p.head; i < p.count; i++) {
+        const before = p.values[i];
+        p.values[i] *= priceFactor;
+        // Bank cash has no latent capital gain; negative interest lowers the cash principal.
+        if (p.rule.treatment === 'cash') p.bases[i] = p.values[i];
+        p.pending[i] = before * vpRate;
+        this.lastGrossVorab += p.pending[i];
+        this.lastAfterTF += p.pending[i] * (1 - p.rule.rate);
+        p.value += p.values[i];
+      }
     }
+    this.accrued = true;
+    this.eventMonth = 13 - 1e-6;
+    this.payTax(this.ledger.record(income));
+    this.reinvestCash();
+  }
 
-    // FIFO mode: compute netFromGross without mutating state, then bisect
-    const netFromGross = (g: number): number => {
-      if (g <= 0 || !this.lotVal || !this.lotBas || !this.lotVor) return 0;
-      const clamped = Math.min(g, this.value);
-      let rem = clamped;
-      let bSold = 0;
-      let vUsed = 0;
-      for (let i = this.lotHead; i < this.lotCount && rem > 0; i++) {
-        const lv = this.lotVal[i];
-        if (lv <= 0) continue;
-        const take = Math.min(lv, rem);
-        const r = take / lv;
-        bSold += this.lotBas[i] * r;
-        vUsed += this.lotVor[i] * r;
+  /** Diagnostic maturity-year amount; tax is actually assessed next January in startNewTaxYear. */
+  applyReturnAndVorabpauschale(annualReturn: number, basiszins: number, profile: PortfolioTaxProfile): VorabpauschaleResult {
+    const start = this.portfolioValue;
+    this.accrueYearFast(annualReturn, basiszins, profile);
+    const used = Math.min(this.allowanceRemaining, this.lastAfterTF);
+    return { basisertrag: start * profile.fundShare * Math.max(0, basiszins) * deParams.brokerage.basisertragFactor.value,
+      actualGain: start * annualReturn * profile.fundShare, grossVorabpauschale: this.lastGrossVorab,
+      afterTeilfreistellung: this.lastAfterTF, allowanceUsed: used,
+      taxableVorabpauschale: this.lastAfterTF - used, taxOwed: (this.lastAfterTF - used) * this.combinedTaxRate };
+  }
+
+  private preview(gross: number): number {
+    const invested = this.positions.reduce((s, p) => s + p.value, 0);
+    const fromInvested = Math.max(0, gross - Math.max(0, this.cash));
+    let gain = 0, privateGain = 0;
+    for (const p of this.positions) {
+      let rem = invested > 0 ? fromInvested * p.value / invested : 0;
+      const proportional = p.value > 0 ? rem / p.value : 0;
+      for (let i = p.head; i < p.count && rem > 1e-9; i++) {
+        const v = p.values[i];
+        if (v <= 0) continue;
+        const take = this.useFifo ? Math.min(v, rem) : v * proportional;
+        const fraction = take / v;
+        if (p.rule.treatment === 'goldDelivery') {
+          const held = (this.calendarYear - p.years[i]) * 12 + this.eventMonth - p.months[i];
+          if (held <= 12 * deParams.brokerage.privateSales.holdingPeriodYears) privateGain += take - p.bases[i] * fraction;
+        } else gain += (take - (p.bases[i] + p.vorab[i]) * fraction) * (1 - p.rule.rate);
         rem -= take;
       }
-      const rawGain = Math.max(0, clamped - bSold - vUsed);
-      const afterTF = rawGain * (1 - Math.max(0, Math.min(1, profile.weightedTeilfreistellung)));
-      const allow = Math.min(this.allowanceRem, afterTF);
-      const tax = (afterTF - allow) * this.combinedTaxRate;
-      return clamped - tax;
-    };
+    }
+    return gross - this.ledger.preview(gain, privateGain);
+  }
 
-    const gross = grossUpBisection(targetNet, this.value, netFromGross);
+  withdrawGross(requestedGross: number, _profile = this.profile): WithdrawalResult {
+    this.eventMonth = 13 - 1e-6;
+    if (requestedGross <= 0 || this.portfolioValue <= 0) return EMPTY;
+    const gross = Math.min(requestedGross, this.portfolioValue);
+    const fromCash = Math.min(Math.max(0, this.cash), gross);
+    this.cash -= fromCash;
+    const invested = this.positions.reduce((s, p) => s + p.value, 0);
+    this.resetSale();
+    for (const p of this.positions) this.sell(p, invested > 0 ? (gross - fromCash) * p.value / invested : 0);
+    const basis = this.lastBasis + fromCash;
+    const gains = this.lastEconomicGain;
+    const tax = this.ledger.record(this.lastGain, this.lastPrivate);
+    this.totalWithdrawals += gross;
+    this.totalTaxesPaid += tax;
+    this.totalCapitalGainsRealized += Math.max(0, gains);
+    return { grossWithdrawal: gross, netWithdrawal: Math.max(0, gross - tax), capitalGains: Math.max(0, gains),
+      taxesOwed: tax, costBasisSold: basis };
+  }
+
+  withdrawNet(targetNet: number, profile = this.profile): WithdrawalResult {
+    this.eventMonth = 13 - 1e-6;
+    const max = this.portfolioValue;
+    if (targetNet <= 0 || max <= 0) return EMPTY;
+    if (this.preview(max) <= targetNet) return this.withdrawGross(max, profile);
+    // Starting at the target gives the least fixed point even at rounded progressive-tax jumps.
+    let gross = Math.min(targetNet, max);
+    for (let i = 0; i < 48; i++) {
+      const net = this.preview(gross);
+      if (net > gross + 1e-7) {
+        // A deep realized loss can refund many euros per euro sold. Fixed-point
+        // iteration is not a contraction there; net proceeds increase monotonically.
+        let lo = 0, hi = gross;
+        if (net < targetNet) { lo = gross; hi = max; }
+        for (let j = 0; j < 48; j++) {
+          const mid = (lo + hi) / 2;
+          if (this.preview(mid) < targetNet) lo = mid;
+          else hi = mid;
+        }
+        return this.withdrawGross(hi, profile);
+      }
+      const next = Math.min(max, Math.max(0, targetNet + gross - net));
+      if (Math.abs(next - gross) < 1e-5) break;
+      gross = next;
+    }
     return this.withdrawGross(gross, profile);
   }
 }
-

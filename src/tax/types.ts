@@ -31,11 +31,21 @@ export interface TaxSettings {
   indexTaxLimitsToInflation: boolean;
   /** Annual inflation rate in % used to index tax limits. */
   taxLimitsInflationRate: number;
+  /** Eligibility is explicit; the simulator represents one AVD contract. */
+  deSubsidyEligible: boolean;
+  /** Remaining Kindergeld eligibility years, one integer per child. */
+  deChildEligibilityYears: number[];
+  /** Contractual AVD payout start, normally age 65 to 70. */
+  dePayoutStartAge: number;
+  /** Confirmed age of receipt of a statutory pension, permitting the statutory early-start exception. */
+  deStatutoryPensionAge?: number;
+  dePayoutEndAge: number;
+  deLumpSumPercent: number;
 }
 
 /**
  * Per-simulation stateful tax session.
- * Designed to avoid per-year / per-lot heap allocations inside the Monte Carlo hot loop.
+ * Instrument lots use reusable typed buffers inside each Monte Carlo path.
  */
 export interface TaxSession {
   readonly portfolioValue: number;
@@ -57,9 +67,9 @@ export interface TaxSession {
    * Executes one accumulation year in canonical order:
    * 1) portfolio return, 2) annual taxes (e.g. Vorabpauschale / stamp duty), 3) end-of-year contribution.
    */
-  onAccumulationYear(annualReturn: number, contribution: number, yearIndex: number): void;
+  onAccumulationYear(annualReturn: number, contribution: number, yearIndex: number, assetReturns?: readonly number[]): void;
   /** Applies the annual return at the start of a retirement year and returns the updated portfolio value. */
-  applyRetirementReturn(annualReturn: number, yearIndex: number): number;
+  applyRetirementReturn(annualReturn: number, yearIndex: number, assetReturns?: readonly number[]): number;
   /** Executes a retirement withdrawal (target is net in country regimes, gross in simplified regime). */
   withdraw(requestedAmount: number, yearIndex: number): WithdrawalResult;
 }

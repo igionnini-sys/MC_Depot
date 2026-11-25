@@ -1,5 +1,5 @@
 @echo off
-title FinRet
+title AS_FInance
 cd /d "%~dp0"
 
 where node >nul 2>nul
@@ -19,7 +19,7 @@ if not exist node_modules (
   )
 )
 
-echo Avvio FinRet su http://localhost:5173 ^(chiudi questa finestra per fermare l'app^)
+echo Avvio AS_FInance su http://localhost:5173 ^(chiudi questa finestra per fermare l'app^)
 start "" "http://localhost:5173"
 call npm run dev
 

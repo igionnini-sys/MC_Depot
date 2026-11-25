@@ -6,3 +6,15 @@ __pycache__/
 # Vecchia app Streamlit: solo riferimento locale, non va nel repository
 oldCode/
 .claude/
+# Android build products and local signing material
+android/.gradle/
+android/**/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+*.jks
+*.keystore
+*.aab
+*.apk

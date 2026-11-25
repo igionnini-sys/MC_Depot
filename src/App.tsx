@@ -14,6 +14,8 @@ import { useSimulation } from './state/useSimulation';
 
 type View = 'parameters' | 'portfolio' | 'results';
 
+const appName = 'AS_FInance';
+
 function useResolvedDark(theme: Theme) {
   const query = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const [systemDark, setSystemDark] = useState(!!query?.matches);
@@ -35,7 +37,7 @@ export default function App() {
     if (state.theme === 'system') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', state.theme);
     root.lang = state.lang;
-    document.title = `FinRet · ${makeI18n(state.lang).t('page_title')}`;
+    document.title = `${appName} · ${makeI18n(state.lang).t('page_title')}`;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1a1a19' : '#fcfcfb');
   }, [state.theme, state.lang, dark]);
 
@@ -126,7 +128,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
         <div className="brand">
           <img src="icons/icon.svg" alt="" width="28" height="28" />
           <div>
-            <div className="brand-name">FinRet</div>
+            <div className="brand-name">{appName}</div>
             <div className="brand-sub">{t('main_title')}</div>
           </div>
         </div>

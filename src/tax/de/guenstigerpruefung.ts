@@ -7,7 +7,7 @@ export interface AvdSubsidyResult {
   excessContribution: number;
   /** Base state allowance (Grundzulage: 50% up to 360 € + 25% from 360 € to 1,800 €). */
   baseZulage: number;
-  /** Child allowance (Kinderzulage: 300 € per child when own contribution > 0). */
+  /** Proportional Kinderzulage, capped at 300 € per eligible child after the minimum contribution. */
   childZulage: number;
   /** Total direct Zulage credited into the AVD contract (baseZulage + childZulage). */
   totalZulage: number;
@@ -39,6 +39,8 @@ export function computeAvdSubsidyAndGuenstigerpruefung(
   marginalTaxRatePercent = 0,
   limitFactor = 1,
   includeZulageInDeductionBase = deParams.altersvorsorgedepot.guenstigerpruefung.deductionBaseIncludesZulage,
+  eligibleForSubsidy = true,
+  youngSaverBonus = false,
 ): AvdSubsidyResult {
   const avd = deParams.altersvorsorgedepot;
   const maxCap = avd.maxAnnualContribution.value * limitFactor;
@@ -66,15 +68,17 @@ export function computeAvdSubsidyAndGuenstigerpruefung(
   const slice1 = Math.min(eligibleOwnContribution, t1Limit);
   const slice2 = Math.max(0, Math.min(eligibleOwnContribution, t2Limit) - t1Limit);
 
-  const baseZulage = slice1 * avd.zulage.tier1Rate + slice2 * avd.zulage.tier2Rate;
+  const receivesAllowance = eligibleForSubsidy && eligibleOwnContribution >= avd.zulage.minOwnContribution * limitFactor;
+  const baseZulage = receivesAllowance
+    ? slice1 * avd.zulage.tier1Rate + slice2 * avd.zulage.tier2Rate
+      + (youngSaverBonus ? avd.zulage.youngSaverBonus * limitFactor : 0)
+    : 0;
   const kids = Math.max(0, Math.trunc(childrenCount));
-  const childZulage = kids * avd.zulage.childAllowance * limitFactor;
+  const childZulage = receivesAllowance ? kids * Math.min(eligibleOwnContribution, avd.zulage.childAllowance * limitFactor) : 0;
   const totalZulage = baseZulage + childZulage;
 
-  const rawDeductionBase = includeZulageInDeductionBase
-    ? eligibleOwnContribution + totalZulage
-    : eligibleOwnContribution;
-  const deductionBase = Math.min(maxCap, rawDeductionBase);
+  const subsidizedOwn = eligibleForSubsidy ? Math.min(eligibleOwnContribution, avd.guenstigerpruefung.maxSubsidizedOwnContribution * limitFactor) : 0;
+  const deductionBase = subsidizedOwn + (includeZulageInDeductionBase ? totalZulage : 0);
 
   const marginalRate = Math.max(0, Math.min(1, marginalTaxRatePercent / 100));
   const deductionTaxBenefit = deductionBase * marginalRate;

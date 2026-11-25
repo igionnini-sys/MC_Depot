@@ -4,66 +4,48 @@ import deParams from '../params/de.json';
 import type { ContributionSplitMode, FilingStatus, KirchensteuerRate } from '../types';
 import { computeAvdSubsidyAndGuenstigerpruefung, type AvdSubsidyResult } from './guenstigerpruefung';
 
-const EMPTY_WITHDRAWAL: WithdrawalResult = {
-  grossWithdrawal: 0,
-  netWithdrawal: 0,
-  capitalGains: 0,
-  taxesOwed: 0,
-  costBasisSold: 0,
-};
+const EMPTY: WithdrawalResult = { grossWithdrawal: 0, netWithdrawal: 0, capitalGains: 0, taxesOwed: 0, costBasisSold: 0 };
+export interface ContributionSplitResult { avdOwnContribution: number; brokerageContribution: number }
 
-export interface ContributionSplitResult {
-  avdOwnContribution: number;
-  brokerageContribution: number;
-}
-
-/**
- * Splits total annual savings between the Altersvorsorgedepot (AVD) and the ordinary brokerage account.
- * - Before 2027 (`effectiveYear`), 100% goes to the ordinary brokerage account.
- * - In `auto` mode, prioritizes AVD up to the statutory cap (6,840 € * limitFactor), excess to brokerage.
- * - In `manual` mode, allocates `manualAvdContribution` (clamped to cap and total savings) to AVD, rest to brokerage.
- */
 export function splitAnnualContribution(
-  totalContribution: number,
-  calendarYear: number,
-  mode: ContributionSplitMode = 'auto',
-  manualAvdContribution = 1800,
-  limitFactor = 1,
+  totalContribution: number, calendarYear: number, mode: ContributionSplitMode = 'auto',
+  manualAvdContribution = 1800, limitFactor = 1,
 ): ContributionSplitResult {
   const total = Math.max(0, totalContribution);
-  const effectiveYear = deParams.altersvorsorgedepot.effectiveYear.value;
-  if (total <= 0 || calendarYear < effectiveYear) {
-    return { avdOwnContribution: 0, brokerageContribution: total };
-  }
-
-  const maxCap = deParams.altersvorsorgedepot.maxAnnualContribution.value * limitFactor;
-  const desiredAvd = mode === 'manual' ? Math.max(0, manualAvdContribution) : total;
-  const avdOwnContribution = Math.min(total, desiredAvd, maxCap);
-  const brokerageContribution = Math.max(0, total - avdOwnContribution);
-
-  return { avdOwnContribution, brokerageContribution };
+  const avd = deParams.altersvorsorgedepot;
+  const own = calendarYear < avd.effectiveYear.value ? 0
+    : Math.min(total, avd.maxAnnualContribution.value * limitFactor,
+      mode === 'manual' ? Math.max(0, manualAvdContribution) : total);
+  return { avdOwnContribution: own, brokerageContribution: total - own };
 }
 
-export interface AvdContainerOptions {
-  filingStatus?: FilingStatus;
-  kirchensteuer?: KirchensteuerRate;
-}
+export interface AvdContainerOptions { filingStatus?: FilingStatus; kirchensteuer?: KirchensteuerRate }
 
-/**
- * Stateful German Altersvorsorgedepot (2027 reform) container.
- * - Accumulation: exempt from Abgeltungsteuer and Vorabpauschale; receives own contributions + Zulagen.
- * - Decumulation (age >= 65): 100% of gross payouts are subject to progressive income tax (nachgelagerte Besteuerung).
- *   Supports an optional one-off lump sum up to 30% (`withdrawLumpSum`) and annual net-targeted payouts (`withdrawNet`).
- */
+/** Separate §22 Nr.5 funded and unfunded capital, with a lifetime contribution counter. */
 export class AltersvorsorgedepotContainer {
   readonly filingStatus: FilingStatus;
   readonly kirchensteuer: KirchensteuerRate;
-
-  private value = 0;
-  private ownContrib = 0;
+  private fundedValue = 0;
+  private unfundedValue = 0;
+  private unfundedBasis = 0;
+  private remainingOwnBasis = 0;
+  private contributions = 0;
   private zulagen = 0;
   private extraRefunds = 0;
-  private taxableWithdrawnThisYear = 0;
+  private taxableThisYear = 0;
+  private ownThisYear = 0;
+  private calendarYear = 2027;
+  private age = 65;
+  private firstContributionYear = Infinity;
+  private bonusClaimed = false;
+  private payoutStarted = false;
+  private lumpSumUsed = false;
+  private payoutInitialCapital = 0;
+  private payoutEndAge = 85;
+  private lastRecalculationAge = -Infinity;
+  private installment = 0;
+  private lumpSumDue = 0;
+  private unfundedTaxableFraction = 1;
 
   totalWithdrawals = 0;
   totalTaxesPaid = 0;
@@ -73,168 +55,140 @@ export class AltersvorsorgedepotContainer {
     this.filingStatus = opts.filingStatus ?? 'single';
     this.kirchensteuer = opts.kirchensteuer ?? 'none';
   }
+  get portfolioValue(): number { return this.fundedValue + this.unfundedValue; }
+  get totalContributions(): number { return this.contributions; }
+  get totalZulagen(): number { return this.zulagen; }
+  get totalExtraTaxRefunds(): number { return this.extraRefunds; }
+  get taxablePayoutThisYear(): number { return this.taxableThisYear; }
+  get minPayoutAge(): number { return deParams.altersvorsorgedepot.minPayoutAge.value; }
+  get maxLumpSumShare(): number { return deParams.altersvorsorgedepot.maxLumpSumShare.value; }
+  get isPayingOut(): boolean { return this.payoutStarted; }
+  get scheduledGross(): number { return Math.min(this.portfolioValue, this.installment + this.lumpSumDue); }
 
-  get portfolioValue(): number {
-    return this.value;
-  }
-  /** Own contributions paid by the investor (excluding state Zulagen). */
-  get totalContributions(): number {
-    return this.ownContrib;
-  }
-  get totalZulagen(): number {
-    return this.zulagen;
-  }
-  get totalExtraTaxRefunds(): number {
-    return this.extraRefunds;
-  }
-  get minPayoutAge(): number {
-    return deParams.altersvorsorgedepot.minPayoutAge.value;
-  }
-  get maxLumpSumShare(): number {
-    return deParams.altersvorsorgedepot.maxLumpSumShare.value;
+  startNewTaxYear(calendarYear = this.calendarYear, age = this.age): void {
+    this.calendarYear = calendarYear;
+    this.age = age;
+    this.taxableThisYear = 0;
+    this.ownThisYear = 0;
+    this.lumpSumDue = 0;
   }
 
-  startNewTaxYear(): void {
-    this.taxableWithdrawnThisYear = 0;
-  }
-
-  /** Tax-free compounding during both accumulation and retirement (no Vorabpauschale). */
   applyReturn(annualReturn: number): number {
-    this.value = Math.max(0, this.value * (1 + annualReturn));
-    return this.value;
+    const factor = Math.max(0, 1 + annualReturn);
+    this.fundedValue *= factor;
+    this.unfundedValue *= factor;
+    return this.portfolioValue;
   }
 
-  /**
-   * Adds an annual contribution, computes and credits the state Zulage into the AVD contract,
-   * and evaluates the Günstigerprüfung.
-   */
   addContribution(
-    requestedOwnContribution: number,
-    childrenCount = 0,
-    marginalTaxRatePercent = 0,
-    limitFactor = 1,
+    requestedOwnContribution: number, childrenCount = 0, marginalTaxRatePercent = 0, limitFactor = 1,
+    subsidyEligible = true, currentAge = this.age,
   ): AvdSubsidyResult {
-    const res = computeAvdSubsidyAndGuenstigerpruefung(
-      requestedOwnContribution,
-      childrenCount,
-      marginalTaxRatePercent,
-      limitFactor,
-    );
-    if (res.eligibleOwnContribution > 0) {
-      this.ownContrib += res.eligibleOwnContribution;
-      this.zulagen += res.totalZulage;
-      this.extraRefunds += res.extraTaxRefund;
-      this.value += res.eligibleOwnContribution + res.totalZulage;
-    }
-    return res;
-  }
-
-  /** Zero-allocation hot-loop contribution handler; returns excess contribution above the statutory cap. */
-  addContributionFast(
-    requestedOwnContribution: number,
-    childrenCount: number,
-    marginalTaxRatePercent: number,
-    limitFactor: number,
-  ): number {
-    if (requestedOwnContribution <= 0) return 0;
     const avd = deParams.altersvorsorgedepot;
-    const maxCap = avd.maxAnnualContribution.value * limitFactor;
-    const eligible = requestedOwnContribution < maxCap ? requestedOwnContribution : maxCap;
-    const excess = requestedOwnContribution - eligible;
-
-    const t1Limit = avd.zulage.tier1Limit * limitFactor;
-    const t2Limit = avd.zulage.tier2Limit * limitFactor;
-    const slice1 = eligible < t1Limit ? eligible : t1Limit;
-    const slice2 = eligible > t1Limit ? (eligible < t2Limit ? eligible : t2Limit) - t1Limit : 0;
-    const baseZulage = slice1 * avd.zulage.tier1Rate + slice2 * avd.zulage.tier2Rate;
-    const childZulage = childrenCount > 0 ? (childrenCount | 0) * avd.zulage.childAllowance * limitFactor : 0;
-    const totalZulage = baseZulage + childZulage;
-
-    const rawDedBase = eligible + totalZulage;
-    const dedBase = rawDedBase < maxCap ? rawDedBase : maxCap;
-    const dedBenefit = dedBase * (marginalTaxRatePercent * 0.01);
-    const extraRefund = dedBenefit > totalZulage ? dedBenefit - totalZulage : 0;
-
-    this.ownContrib += eligible;
-    this.zulagen += totalZulage;
-    this.extraRefunds += extraRefund;
-    this.value += eligible + totalZulage;
-    return excess;
+    // The session contributes once at year end. Reject additional calls instead of granting allowances twice.
+    if (this.ownThisYear > 0 || this.payoutStarted || this.calendarYear < avd.effectiveYear.value) {
+      return { ...computeAvdSubsidyAndGuenstigerpruefung(0), excessContribution: Math.max(0, requestedOwnContribution) };
+    }
+    const bonus = !this.bonusClaimed && currentAge < avd.zulage.youngSaverMaxAge;
+    const result = computeAvdSubsidyAndGuenstigerpruefung(
+      requestedOwnContribution, childrenCount, marginalTaxRatePercent, limitFactor, true, subsidyEligible, bonus,
+    );
+    const own = result.eligibleOwnContribution;
+    if (own > 0) {
+      const subsidizedOwn = subsidyEligible && (result.totalZulage > 0 || result.extraTaxRefund > 0)
+        ? Math.min(own, avd.guenstigerpruefung.maxSubsidizedOwnContribution * limitFactor) : 0;
+      this.firstContributionYear = Math.min(this.firstContributionYear, this.calendarYear);
+      this.ownThisYear += own;
+      this.contributions += own;
+      this.remainingOwnBasis += own;
+      this.fundedValue += subsidizedOwn + result.totalZulage;
+      this.unfundedValue += own - subsidizedOwn;
+      this.unfundedBasis += own - subsidizedOwn;
+      this.zulagen += result.totalZulage;
+      this.extraRefunds += result.extraTaxRefund;
+      if (bonus && result.baseZulage > 0) this.bonusClaimed = true;
+    }
+    return result;
   }
 
-  /**
-   * Withdraws a specific GROSS amount from the AVD (100% subject to progressive income tax
-   * stacked on top of `otherTaxableIncome` + any prior AVD withdrawal in the same calendar year).
-   */
-  withdrawGross(
-    requestedGross: number,
-    otherTaxableIncome = 0,
-    limitFactor = 1,
-  ): WithdrawalResult {
-    if (requestedGross <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
-    const gross = Math.min(requestedGross, this.value);
-    const ratio = gross / this.value;
-    const basisSold = this.ownContrib * ratio;
-    const gainPortion = Math.max(0, gross - basisSold);
+  addContributionFast(
+    own: number, childrenCount: number, marginalRate: number, limitFactor: number,
+    subsidyEligible = true, currentAge = this.age,
+  ): number {
+    return this.addContribution(own, childrenCount, marginalRate, limitFactor, subsidyEligible, currentAge).excessContribution;
+  }
 
-    const baseIncome = Math.max(0, otherTaxableIncome) + this.taxableWithdrawnThisYear;
+  /** Annual aggregation of the statutory monthly plan; installments reset at most every three years. */
+  preparePayout(age: number, calendarYear: number, endAge = 85, lumpSumShare = 0): void {
+    this.age = age;
+    this.calendarYear = calendarYear;
+    const rules = deParams.altersvorsorgedepot;
+    if (!this.payoutStarted) {
+      this.payoutStarted = true;
+      this.payoutInitialCapital = this.portfolioValue;
+      this.payoutEndAge = Math.max(rules.minPayoutEndAge.value, endAge, age + 1);
+      const unfunded = rules.unsubsidizedPayout;
+      this.unfundedTaxableFraction = age >= unfunded.minimumAge
+        && calendarYear - this.firstContributionYear >= unfunded.minimumContractYears
+        ? unfunded.taxableGainShare : 1;
+      if (lumpSumShare > 0) {
+        this.lumpSumDue = this.payoutInitialCapital * Math.min(lumpSumShare, this.maxLumpSumShare);
+        this.lumpSumUsed = true;
+      }
+    }
+    if (age >= this.payoutEndAge - 1) {
+      this.installment = Math.max(0, this.portfolioValue - this.lumpSumDue);
+    } else if (age - this.lastRecalculationAge >= rules.payoutRecalculationYears.value) {
+      this.installment = rules.payoutCapitalFactor.value * Math.max(0, this.portfolioValue - this.lumpSumDue)
+        / Math.max(1, this.payoutEndAge - age);
+      this.lastRecalculationAge = age;
+    }
+  }
+
+  private taxableShare(): number {
+    if (this.portfolioValue <= 0) return 0;
+    const qualification = this.payoutStarted ? this.unfundedTaxableFraction
+      : this.calendarYear - this.firstContributionYear >= deParams.altersvorsorgedepot.unsubsidizedPayout.minimumContractYears
+        && this.age >= deParams.altersvorsorgedepot.unsubsidizedPayout.minimumAge
+        ? deParams.altersvorsorgedepot.unsubsidizedPayout.taxableGainShare : 1;
+    return (this.fundedValue + Math.max(0, this.unfundedValue - this.unfundedBasis) * qualification) / this.portfolioValue;
+  }
+
+  withdrawGross(requestedGross: number, otherTaxableIncome = 0, limitFactor = 1): WithdrawalResult {
+    const value = this.portfolioValue;
+    if (requestedGross <= 0 || value <= 0 || (this.age < this.minPayoutAge && !this.payoutStarted)) return EMPTY;
+    const gross = Math.min(requestedGross, value);
+    const ratio = gross / value;
+    const basisSold = this.remainingOwnBasis * ratio;
+    const taxable = gross * this.taxableShare();
     const taxesOwed = computeIncrementalGermanIncomeTax(
-      baseIncome,
-      gross,
-      this.filingStatus,
-      this.kirchensteuer,
-      limitFactor,
+      Math.max(0, otherTaxableIncome) + this.taxableThisYear, taxable,
+      this.filingStatus, this.kirchensteuer, limitFactor, this.calendarYear,
     );
-
-    this.value = Math.max(0, this.value - gross);
-    this.ownContrib = Math.max(0, this.ownContrib - basisSold);
-    this.taxableWithdrawnThisYear += gross;
-
+    this.fundedValue *= 1 - ratio;
+    this.unfundedValue *= 1 - ratio;
+    this.unfundedBasis *= 1 - ratio;
+    this.remainingOwnBasis *= 1 - ratio;
+    this.taxableThisYear += taxable;
     this.totalWithdrawals += gross;
     this.totalTaxesPaid += taxesOwed;
-    this.totalCapitalGainsRealized += gainPortion;
-
-    return {
-      grossWithdrawal: gross,
-      netWithdrawal: Math.max(0, gross - taxesOwed),
-      capitalGains: gainPortion,
-      taxesOwed,
-      costBasisSold: basisSold,
-    };
+    const capitalGains = Math.max(0, gross - basisSold);
+    this.totalCapitalGainsRealized += capitalGains;
+    this.lumpSumDue = 0;
+    return { grossWithdrawal: gross, netWithdrawal: gross - taxesOwed, capitalGains, taxesOwed, costBasisSold: basisSold };
   }
 
-  /**
-   * Withdraws a one-off capital lump sum at retirement start, clamped to `maxLumpSumShare` (30%) of AVD value.
-   */
-  withdrawLumpSum(
-    requestedShare: number,
-    otherTaxableIncome = 0,
-    limitFactor = 1,
-  ): WithdrawalResult {
-    if (requestedShare <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
-    const share = Math.min(Math.max(0, requestedShare), this.maxLumpSumShare);
-    const gross = this.value * share;
-    return this.withdrawGross(gross, otherTaxableIncome, limitFactor);
+  withdrawLumpSum(requestedShare: number, otherTaxableIncome = 0, limitFactor = 1): WithdrawalResult {
+    if (this.lumpSumUsed || this.totalWithdrawals > 0 || requestedShare <= 0) return EMPTY;
+    this.lumpSumUsed = true;
+    this.payoutInitialCapital = this.portfolioValue;
+    return this.withdrawGross(this.payoutInitialCapital * Math.min(requestedShare, this.maxLumpSumShare), otherTaxableIncome, limitFactor);
   }
 
-  /**
-   * Withdraws enough gross amount from the AVD to deliver `targetNet` after progressive income tax.
-   * Uses the exact O(1) closed-form inverse `grossUpGermanIncomeTax` (zero iterations, zero allocations).
-   */
-  withdrawNet(
-    targetNet: number,
-    otherTaxableIncome = 0,
-    limitFactor = 1,
-  ): WithdrawalResult {
-    if (targetNet <= 0 || this.value <= 0) return EMPTY_WITHDRAWAL;
-    const baseIncome = (otherTaxableIncome > 0 ? otherTaxableIncome : 0) + this.taxableWithdrawnThisYear;
+  withdrawNet(targetNet: number, otherTaxableIncome = 0, limitFactor = 1): WithdrawalResult {
     const gross = grossUpGermanIncomeTax(
-      targetNet,
-      this.value,
-      baseIncome,
-      this.filingStatus,
-      this.kirchensteuer,
-      limitFactor,
+      targetNet, this.portfolioValue, Math.max(0, otherTaxableIncome) + this.taxableThisYear,
+      this.filingStatus, this.kirchensteuer, limitFactor, this.calendarYear, this.taxableShare(),
     );
     return this.withdrawGross(gross, otherTaxableIncome, limitFactor);
   }
