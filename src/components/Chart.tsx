@@ -21,6 +21,7 @@ export interface ChartTheme {
   /** Categorical slots in fixed order (reference palette). */
   series: string[];
   good: string;
+  warn: string;
   critical: string;
   /** Sequential blue, light → dark. */
   sequential: string[];
@@ -36,6 +37,7 @@ const LIGHT: ChartTheme = {
   grid: '#e7e6e2',
   series: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'],
   good: '#0ca30c',
+  warn: '#c97800',
   critical: '#d03b3b',
   sequential: ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#256abf', '#184f95', '#0d366b'],
   diverging: ['#256abf', '#86b6ef', '#f0efec', '#ef9a8f', '#d03b3b'],
@@ -48,7 +50,8 @@ const DARK: ChartTheme = {
   muted: '#c3c2b7',
   grid: '#33332f',
   series: ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'],
-  good: '#0ca30c',
+  good: '#4cc14c',
+  warn: '#f0b43c',
   critical: '#e66767',
   sequential: ['#184f95', '#1c5cab', '#256abf', '#2a78d6', '#5598e7', '#86b6ef', '#cde2fb'],
   diverging: ['#3987e5', '#1c5cab', '#383835', '#a8403f', '#e66767'],
@@ -83,10 +86,13 @@ export function baseOption(th: ChartTheme): EChartsOption {
   };
 }
 
-/** Compact euro labels for axes: 1.2M, 350k. */
-export function compactEur(v: number): string {
+/** Compact euro labels for axes: 1.2M / 1,2M, 350k. */
+export function compactEur(v: number, lang: 'en' | 'it' = 'en'): string {
   const a = Math.abs(v);
-  if (a >= 1e6) return `€${(v / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
+  if (a >= 1e6) {
+    const s = (v / 1e6).toFixed(a >= 1e7 ? 0 : 1);
+    return `€${lang === 'it' ? s.replace('.', ',') : s}M`;
+  }
   if (a >= 1e3) return `€${(v / 1e3).toFixed(0)}k`;
   return `€${v.toFixed(0)}`;
 }
@@ -99,7 +105,9 @@ export function Chart({ option, height = 320, ariaLabel }: { option: EChartsOpti
     if (!el.current) return;
     const chart = echarts.init(el.current, undefined, { renderer: 'canvas' });
     inst.current = chart;
-    const ro = new ResizeObserver(() => chart.resize());
+    const ro = new ResizeObserver(() => {
+      if (el.current && el.current.clientWidth > 0) chart.resize();
+    });
     ro.observe(el.current);
     return () => {
       ro.disconnect();

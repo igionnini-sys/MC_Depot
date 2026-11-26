@@ -62,6 +62,7 @@ export type Action =
   | { type: 'updateAsset'; phase: Phase; index: number; patch: Partial<Asset> }
   | { type: 'resetAllocations'; phase: Phase }
   | { type: 'balanceAllocations'; phase: Phase }
+  | { type: 'normalizeAllocations'; phase: Phase }
   | { type: 'correlation'; enabled?: boolean; scenario?: ScenarioKey }
   | { type: 'resetAll' };
 
@@ -160,6 +161,26 @@ export function reducer(s: AppState, a: Action): AppState {
       if (!active) return s;
       const eq = 100 / active;
       return withAssets(s, a.phase, s.assets[a.phase].map((x) => ({ ...x, allocation: x.allocation > 0 ? eq : 0 })));
+    }
+    case 'normalizeAllocations': {
+      const assets = s.assets[a.phase];
+      const total = totalAllocation(assets);
+      if (total <= 0 || isAllocationValid(assets)) return s;
+      const scaled = assets.map((x) => ({
+        ...x,
+        allocation: x.allocation > 0 ? Math.round((x.allocation / total) * 10000) / 100 : 0,
+      }));
+      const diff = Math.round((100 - totalAllocation(scaled)) * 100) / 100;
+      if (diff !== 0) {
+        let bestIdx = -1;
+        for (let i = 0; i < scaled.length; i++) {
+          if (scaled[i].allocation > 0 && (bestIdx < 0 || scaled[i].allocation > scaled[bestIdx].allocation)) bestIdx = i;
+        }
+        if (bestIdx >= 0) {
+          scaled[bestIdx] = { ...scaled[bestIdx], allocation: Math.round((scaled[bestIdx].allocation + diff) * 100) / 100 };
+        }
+      }
+      return withAssets(s, a.phase, scaled);
     }
     case 'correlation':
       return {

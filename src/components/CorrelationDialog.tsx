@@ -21,8 +21,11 @@ export function CorrelationDialog({ open, onClose, state, dispatch }: { open: bo
   }, [matrix]);
 
   const option = useMemo(() => {
-    const data: [number, number, number][] = [];
-    matrix.forEach((row, i) => row.forEach((v, j) => data.push([j, i, v])));
+    const data: { value: [number, number, number]; label: { color: string } }[] = [];
+    matrix.forEach((row, i) => row.forEach((v, j) => data.push({
+      value: [j, i, v],
+      label: { color: !th.dark && Math.abs(v) >= 0.55 ? '#ffffff' : th.text },
+    })));
     const base = baseOption(th);
     return {
       ...base,
@@ -36,7 +39,7 @@ export function CorrelationDialog({ open, onClose, state, dispatch }: { open: bo
       },
       series: [{
         type: 'heatmap', data,
-        label: { show: true, color: th.text, fontSize: 10, formatter: (p: { value: number[] }) => p.value[2].toFixed(2) },
+        label: { show: true, fontSize: 10, formatter: (p: { value: number[] }) => p.value[2].toFixed(2) },
         itemStyle: { borderColor: th.surface, borderWidth: 2 },
       }],
     };

@@ -1,5 +1,6 @@
 /** Simulation results (port of results_display.py). */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import type { ScenarioKey } from '../config';
 import {
   cagr, conditionalVaR, mean, percentileStats, probabilityBelow, valueAtRisk, type PercentileStats,
 } from '../engine/stats';
@@ -8,13 +9,21 @@ import { useI18n } from '../i18n';
 import { abgeltungsteuerCombinedRate, sparerPauschbetragForYear } from '../tax/de';
 import { italianPensionPayoutTaxRate } from '../tax/it';
 import { box3ParamsForYear } from '../tax/nl';
-import { ComparisonCharts, CorrelationCharts, DistributionCharts, LossProbabilityChart, PhaseComparisonChart, VarDistributionChart } from './ResultsCharts';
-import { Alert, Card, Collapsible, DataTable, Stat, StatGrid, Tabs, type Tone } from './ui';
+import { ComparisonCharts, CorrelationCharts, DistributionCharts, LossProbabilityChart, PhaseComparisonChart, TrajectoryFanChart, VarDistributionChart } from './ResultsCharts';
+import { Alert, Card, Collapsible, DataTable, Segmented, Stat, StatGrid, Tabs, type Tone } from './ui';
 
 export interface ResultsBundle {
   results: SimulationResults;
   params: SimulationParams;
   totalDeposited: number;
+  correlationScenario?: ScenarioKey | null;
+  inputSignature?: string;
+}
+
+export function successTone(rate: number): Tone {
+  if (rate >= 85) return 'success';
+  if (rate >= 65) return 'warning';
+  return 'danger';
 }
 
 export interface PhaseRisk { key: 'acc_nominal' | 'acc_real' | 'final'; var5: number; cvar5: number; mean: number }
@@ -28,7 +37,16 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
     const factor = (1 + inflation) ** (p.yearsToRetirement + p.yearsRetired);
     const finalReal = r.final.map((v) => v / factor);
     let successes = 0;
-    for (const v of r.success) successes += v;
+    let failedCount = 0;
+    let shortfallSum = 0;
+    for (let i = 0; i < r.success.length; i++) {
+      successes += r.success[i];
+      const sf = r.shortfallYears[i] ?? 0;
+      if (sf > 0) {
+        failedCount += 1;
+        shortfallSum += sf;
+      }
+    }
     const phases: PhaseRisk[] = [
       { key: 'acc_nominal', var5: valueAtRisk(r.accumulationNominal), cvar5: conditionalVaR(r.accumulationNominal), mean: mean(r.accumulationNominal) },
       { key: 'acc_real', var5: valueAtRisk(r.accumulation), cvar5: conditionalVaR(r.accumulation), mean: mean(r.accumulation) },
@@ -37,6 +55,8 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
     return {
       finalReal,
       successRate: (successes / r.final.length) * 100,
+      failedCount,
+      avgShortfallWhenFailed: failedCount > 0 ? shortfallSum / failedCount : 0,
       stats: {
         accumulation: percentileStats(r.accumulation),
         accumulationNominal: percentileStats(r.accumulationNominal),
@@ -48,13 +68,42 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
     };
   }, [r, p]);
 
-  const { stats, successRate } = derived;
+  const { stats, successRate, failedCount, avgShortfallWhenFailed } = derived;
+  const [trajMode, setTrajMode] = useState<'real' | 'nominal'>(p.useRealWithdrawal ? 'real' : 'nominal');
 
   return (
     <div className="stack results">
       <h2 className="section-title">{t('simulation_results')}</h2>
-      <KeyMetrics bundle={bundle} successRate={successRate} medianAcc={stats.accumulationNominal.median} medianFinal={stats.final.median} />
-      <WithdrawalAnalysis params={p} avgNet={derived.avgNetWithdrawal} />
+      <KeyMetrics
+        bundle={bundle}
+        successRate={successRate}
+        failedCount={failedCount}
+        avgShortfallWhenFailed={avgShortfallWhenFailed}
+        medianAcc={stats.accumulationNominal.median}
+        medianAccReal={stats.accumulation.median}
+        medianFinal={stats.final.median}
+        medianFinalReal={stats.finalReal.median}
+      />
+      {r.trajectory.p50.length > 1 && (
+        <Card
+          title={t('trajectory_title')}
+          actions={(
+            <Segmented<'real' | 'nominal'>
+              ariaLabel={t('trajectory_mode')}
+              value={trajMode}
+              onChange={setTrajMode}
+              options={[
+                { value: 'real', label: t('real') },
+                { value: 'nominal', label: t('nominal') },
+              ]}
+            />
+          )}
+        >
+          <p className="muted small">{trajMode === 'real' ? t('trajectory_subtitle_real') : t('trajectory_subtitle_nominal')}</p>
+          <TrajectoryFanChart results={r} params={p} mode={trajMode} />
+        </Card>
+      )}
+      <WithdrawalAnalysis params={p} avgNet={derived.avgNetWithdrawal} failedCount={failedCount} avgShortfallWhenFailed={avgShortfallWhenFailed} />
       <TaxAnalysis bundle={bundle} />
       <DetailedStatistics bundle={bundle} stats={stats} successRate={successRate} />
 
@@ -69,30 +118,53 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
       </Card>
 
       <RiskAnalysis bundle={bundle} phases={derived.phases} />
-      <SuccessMessage rate={successRate} />
     </div>
   );
 }
 
-function KeyMetrics({ bundle, successRate, medianAcc, medianFinal }: { bundle: ResultsBundle; successRate: number; medianAcc: number; medianFinal: number }) {
+function KeyMetrics({
+  bundle,
+  successRate,
+  failedCount,
+  avgShortfallWhenFailed,
+  medianAcc,
+  medianAccReal,
+  medianFinal,
+  medianFinalReal,
+}: {
+  bundle: ResultsBundle;
+  successRate: number;
+  failedCount: number;
+  avgShortfallWhenFailed: number;
+  medianAcc: number;
+  medianAccReal: number;
+  medianFinal: number;
+  medianFinalReal: number;
+}) {
   const { t, eur, num } = useI18n();
   const p = bundle.params;
   const i = p.inflation / 100;
-  const tone: Tone = successRate >= 85 ? 'success' : successRate >= 65 ? 'warning' : 'danger';
+  const tone = successTone(successRate);
   return (
     <Card>
       <StatGrid>
         <Stat label={t('total_deposited')} value={eur(bundle.totalDeposited)} />
-        <Stat label={t('median_accumulation')} value={eur(medianAcc)} />
-        <Stat label={t('median_final')} value={eur(medianFinal)} />
-        <Stat label={t('success_rate')} value={`${num(successRate, 1)}%`} tone={tone} />
+        <Stat label={t('median_accumulation')} value={eur(medianAcc)} sub={t('real_value_sub', eur(medianAccReal))} />
+        <Stat label={t('median_final')} value={eur(medianFinal)} sub={t('real_value_sub', eur(medianFinalReal))} />
+        <Stat
+          label={t('success_rate')}
+          value={`${num(successRate, 1)}%`}
+          sub={failedCount > 0 ? t('shortfall_sub', num(avgShortfallWhenFailed, 1)) : t('no_shortfall_sub')}
+          tone={tone}
+        />
       </StatGrid>
+      <SuccessMessage rate={successRate} />
       {p.useRealWithdrawal ? (
         <>
           <Alert tone="info" title={`${t('real_withdrawal_amount_result')}: ${eur(p.withdrawal)}`}>{t('todays_purchasing_power')}</Alert>
           <StatGrid>
             <Stat label={t('first_withdrawal')} help={t('first_withdrawal_help')} value={eur(p.withdrawal * (1 + i) ** p.yearsToRetirement)} />
-            <Stat label={t('final_withdrawal')} help={t('final_withdrawal_help')} value={eur(p.withdrawal * (1 + i) ** (p.yearsToRetirement + p.yearsRetired - 1))} />
+            <Stat label={t('final_withdrawal')} help={t('final_withdrawal_help')} value={eur(p.withdrawal * (1 + i) ** (p.yearsToRetirement + Math.max(0, p.yearsRetired - 1)))} />
           </StatGrid>
         </>
       ) : (
@@ -102,10 +174,11 @@ function KeyMetrics({ bundle, successRate, medianAcc, medianFinal }: { bundle: R
   );
 }
 
-function WithdrawalAnalysis({ params: p, avgNet }: { params: SimulationParams; avgNet: number }) {
+function WithdrawalAnalysis({ params: p, avgNet, failedCount, avgShortfallWhenFailed }: { params: SimulationParams; avgNet: number; failedCount: number; avgShortfallWhenFailed: number }) {
   const { t, eur, num } = useI18n();
   const i = p.inflation / 100;
   const years = Array.from(new Set([0, 5, 10, 15, 20, Math.min(25, Math.trunc(p.yearsRetired))])).filter((y) => y < p.yearsRetired);
+  const sfTone: Tone = failedCount === 0 ? 'success' : avgShortfallWhenFailed <= 3 ? 'warning' : 'danger';
   return (
     <Card title={t('withdrawal_analysis')}>
       <StatGrid>
@@ -115,6 +188,14 @@ function WithdrawalAnalysis({ params: p, avgNet }: { params: SimulationParams; a
             label={t('withdrawal_effectiveness')}
             help={t('withdrawal_effectiveness_help')}
             value={`${num(p.withdrawal > 0 ? (avgNet / p.withdrawal) * 100 : 0, 1)}%`}
+          />
+        )}
+        {p.yearsRetired > 0 && (
+          <Stat
+            label={t('avg_shortfall_years')}
+            help={t('avg_shortfall_years_help')}
+            value={failedCount > 0 ? t('years_unit', num(avgShortfallWhenFailed, 1)) : '0'}
+            tone={sfTone}
           />
         )}
       </StatGrid>
@@ -166,8 +247,17 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
         />
         {isIt && <Stat label={t('it_pension_payout_rate')} value={`${num(itPensionRate, 2)}%`} />}
         {isNl && <Stat label={t('nl_box3_allowance')} value={eur(nlAllowance)} />}
-        <Stat label={t('avg_effective_tax_rate')} help={t('avg_effective_tax_rate_help')} value={`${num(ta.effectiveTaxRate.mean, 2)}%`} />
-        <Stat label={t('avg_total_taxes')} value={eur(ta.totalTaxes.mean)} />
+        <Stat
+          label={t('avg_effective_tax_rate')}
+          help={t('avg_effective_tax_rate_help')}
+          value={`${num(ta.effectiveTaxRate.mean, 2)}%`}
+          sub={t('median_sub', `${num(ta.effectiveTaxRate.median, 2)}%`)}
+        />
+        <Stat
+          label={t('avg_total_taxes')}
+          value={eur(ta.totalTaxes.mean)}
+          sub={t('median_sub', eur(ta.totalTaxes.median))}
+        />
         {isDe && ta.containers && (
           <Stat
             label={t('avg_state_subsidies')}
@@ -305,9 +395,11 @@ function DetailedStatistics({ bundle, stats, successRate }: {
             id: 'final', label: t('final_values'), content: () => (
               <>
                 <PhaseTable s={stats.final} years={totalYears} deposited={dep} />
-                {successRate < 50 ? <Alert tone="danger">{t('low_success', s)}</Alert>
-                  : successRate < 80 ? <Alert tone="warning">{t('moderate_success', s)}</Alert>
-                    : <Alert tone="success">{t('good_success', s)}</Alert>}
+                {(() => {
+                  const tone = successTone(successRate);
+                  const key = tone === 'danger' ? 'low_success' : tone === 'warning' ? 'moderate_success' : 'good_success';
+                  return <Alert tone={tone}>{t(key, s)}</Alert>;
+                })()}
                 <h3>{t('final_real_title')}</h3>
                 <PhaseTable s={stats.finalReal} years={totalYears} deposited={dep} />
               </>
@@ -406,7 +498,8 @@ function RiskAnalysis({ bundle, phases }: { bundle: ResultsBundle; phases: Phase
 function SuccessMessage({ rate }: { rate: number }) {
   const { t, num } = useI18n();
   const s = num(rate, 1);
-  if (rate >= 85) return <Alert tone="success">{t('excellent_success', s)}</Alert>;
-  if (rate >= 65) return <Alert tone="warning">{t('fair_success', s)}</Alert>;
+  const tone = successTone(rate);
+  if (tone === 'success') return <Alert tone="success">{t('excellent_success', s)}</Alert>;
+  if (tone === 'warning') return <Alert tone="warning">{t('fair_success', s)}</Alert>;
   return <Alert tone="danger">{t('warning_success', s)}</Alert>;
 }

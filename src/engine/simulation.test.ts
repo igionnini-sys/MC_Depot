@@ -74,6 +74,27 @@ describe('simulation', () => {
     });
     expect(r.accumulationNominal[0]).toBeCloseTo(1000 * 1.05 ** 10);
     expect(r.final[0]).toBeCloseTo(1000 * 1.05 ** 10);
+    expect(r.trajectory.p50.length).toBe(11);
+    expect(r.trajectory.p50[0]).toBe(1000);
+    expect(r.trajectory.p50[5]).toBeCloseTo(1000 * 1.05 ** 5);
+    expect(r.trajectory.p50[10]).toBeCloseTo(1000 * 1.05 ** 10);
+    expect(r.trajectory.p10[10]).toBeCloseTo(r.trajectory.p90[10]);
+  });
+
+  it('trajectory percentiles are monotonic and match end-of-phase medians', () => {
+    const r = runSimulation({
+      params: { ...base, nSimulations: 400, yearsToRetirement: 15, yearsRetired: 10 },
+      accumulationAssets: [stocks], retirementAssets: [stocks], correlation: null, seed: 99,
+    });
+    expect(r.trajectory.p50.length).toBe(26);
+    for (let i = 0; i < r.trajectory.p50.length; i++) {
+      expect(r.trajectory.p10[i]).toBeLessThanOrEqual(r.trajectory.p25[i] + 1e-6);
+      expect(r.trajectory.p25[i]).toBeLessThanOrEqual(r.trajectory.p50[i] + 1e-6);
+      expect(r.trajectory.p50[i]).toBeLessThanOrEqual(r.trajectory.p75[i] + 1e-6);
+      expect(r.trajectory.p75[i]).toBeLessThanOrEqual(r.trajectory.p90[i] + 1e-6);
+    }
+    expect(r.trajectory.p50[15]).toBeCloseTo(percentile(r.accumulationNominal, 50), 6);
+    expect(r.trajectory.p50[25]).toBeCloseTo(percentile(r.final, 50), 6);
   });
 
   it('deterministic retirement uses nominal returns without double-counting inflation', () => {

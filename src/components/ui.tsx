@@ -1,5 +1,7 @@
 /** Small UI primitives (replace Streamlit widgets). */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useI18n } from '../i18n';
 
 export function Card({ title, actions, children, className = '' }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -15,14 +17,92 @@ export function Card({ title, actions, children, className = '' }: { title?: Rea
   );
 }
 
+interface PopPos {
+  left: number;
+  width: number;
+  top?: number;
+  bottom?: number;
+}
+
 export function Help({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
+  const { t } = useI18n();
+  const popId = useId();
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<PopPos | null>(null);
+
+  useEffect(() => {
+    if (!pos) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setPos(null);
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPos(null);
+        btnRef.current?.focus();
+      }
+    };
+    const close = () => setPos(null);
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [pos]);
+
+  const toggle = (e: MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (pos) {
+      setPos(null);
+      return;
+    }
+    const el = btnRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = Math.min(280, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(rect.left - 8, window.innerWidth - width - 12));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const placeAbove = spaceBelow < 160 && rect.top > spaceBelow;
+    setPos(
+      placeAbove
+        ? { left, width, bottom: window.innerHeight - rect.top + 6 }
+        : { left, width, top: rect.bottom + 6 },
+    );
+  };
+
   return (
     <span className="help">
-      <button type="button" className="help-btn" aria-label="?" aria-expanded={open} title={text} onClick={() => setOpen((o) => !o)}>
+      <button
+        ref={btnRef}
+        type="button"
+        className="help-btn"
+        aria-label={t('help_label')}
+        aria-expanded={Boolean(pos)}
+        aria-describedby={pos ? popId : undefined}
+        onClick={toggle}
+      >
         ?
       </button>
-      {open && <span className="help-pop" role="note">{text}</span>}
+      {pos && typeof document !== 'undefined' && createPortal(
+        <span
+          ref={popRef}
+          id={popId}
+          className="help-pop"
+          role="tooltip"
+          style={{ left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width }}
+        >
+          {text}
+        </span>,
+        document.body,
+      )}
     </span>
   );
 }
@@ -38,10 +118,11 @@ interface NumberFieldProps {
   help?: string;
   suffix?: string;
   compact?: boolean;
+  full?: boolean;
 }
 
 /** Numeric input that lets the user type freely and clamps on blur. */
-export function NumberField({ label, value, onChange, min, max, step = 1, decimals, help, suffix, compact }: NumberFieldProps) {
+export function NumberField({ label, value, onChange, min, max, step = 1, decimals, help, suffix, compact, full }: NumberFieldProps) {
   const id = useId();
   const fmt = (v: number) => (decimals !== undefined ? v.toFixed(decimals) : String(v));
   const [text, setText] = useState(fmt(value));
@@ -55,12 +136,12 @@ export function NumberField({ label, value, onChange, min, max, step = 1, decima
   const parse = (s: string) => Number(s.replace(',', '.'));
 
   return (
-    <div className={`field ${compact ? 'compact' : ''}`}>
+    <div className={`field${compact ? ' compact' : ''}${full ? ' full' : ''}`}>
       <label htmlFor={id}>
         {label}
         {help && <Help text={help} />}
       </label>
-      <div className="input-wrap">
+      <div className={`input-wrap ${suffix ? 'has-suffix' : ''}`}>
         <input
           id={id}
           type="text"
@@ -113,16 +194,18 @@ export function Select<T extends string | number>({
   value,
   options,
   onChange,
+  full,
 }: {
   label?: string;
   help?: string;
   value: T;
   options: { value: T; label: string; disabled?: boolean }[];
   onChange: (v: T) => void;
+  full?: boolean;
 }) {
   const id = useId();
   return (
-    <div className="field">
+    <div className={`field${full ? ' full' : ''}`}>
       {label && (
         <label htmlFor={id}>
           {label}
@@ -147,11 +230,45 @@ export function Select<T extends string | number>({
   );
 }
 
-export function Segmented<T extends string>({ value, options, onChange, ariaLabel }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; ariaLabel: string }) {
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+}: {
+  value: T;
+  options: { value: T; label: ReactNode; ariaLabel?: string; title?: string }[];
+  onChange: (v: T) => void;
+  ariaLabel: string;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let next = idx;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (idx + 1) % options.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (idx - 1 + options.length) % options.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = options.length - 1;
+    else return;
+    e.preventDefault();
+    onChange(options[next].value);
+    refs.current[next]?.focus();
+  };
   return (
     <div className="segmented" role="radiogroup" aria-label={ariaLabel}>
-      {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} className={o.value === value ? 'on' : ''} onClick={() => onChange(o.value)}>
+      {options.map((o, i) => (
+        <button
+          key={o.value}
+          ref={(el) => { refs.current[i] = el; }}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          aria-label={o.ariaLabel}
+          title={o.title}
+          tabIndex={o.value === value ? 0 : -1}
+          className={o.value === value ? 'on' : ''}
+          onClick={() => onChange(o.value)}
+          onKeyDown={(e) => onKeyDown(e, i)}
+        >
           {o.label}
         </button>
       ))}
@@ -160,18 +277,49 @@ export function Segmented<T extends string>({ value, options, onChange, ariaLabe
 }
 
 export function Tabs({ tabs }: { tabs: { id: string; label: string; content: () => ReactNode }[] }) {
+  const baseId = useId();
   const [active, setActive] = useState(tabs[0]?.id);
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const current = tabs.find((t) => t.id === active) ?? tabs[0];
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let next = idx;
+    if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    setActive(tabs[next].id);
+    refs.current[next]?.focus();
+  };
   return (
     <div className="tabs">
       <div className="tab-list" role="tablist">
-        {tabs.map((t) => (
-          <button key={t.id} role="tab" type="button" aria-selected={t.id === current.id} onClick={() => setActive(t.id)}>
+        {tabs.map((t, i) => (
+          <button
+            key={t.id}
+            ref={(el) => { refs.current[i] = el; }}
+            id={`${baseId}-tab-${t.id}`}
+            role="tab"
+            type="button"
+            aria-selected={t.id === current.id}
+            aria-controls={`${baseId}-panel-${t.id}`}
+            tabIndex={t.id === current.id ? 0 : -1}
+            onClick={() => setActive(t.id)}
+            onKeyDown={(e) => onKeyDown(e, i)}
+          >
             {t.label}
           </button>
         ))}
       </div>
-      <div className="tab-panel" role="tabpanel">{current.content()}</div>
+      <div
+        id={`${baseId}-panel-${current.id}`}
+        className="tab-panel"
+        role="tabpanel"
+        aria-labelledby={`${baseId}-tab-${current.id}`}
+      >
+        {current.content()}
+      </div>
     </div>
   );
 }
@@ -192,7 +340,7 @@ export function Alert({ tone = 'info', title, children }: { tone?: Tone; title?:
   );
 }
 
-export function Stat({ label, value, help, tone }: { label: string; value: ReactNode; help?: string; tone?: Tone }) {
+export function Stat({ label, value, sub, help, tone }: { label: string; value: ReactNode; sub?: ReactNode; help?: string; tone?: Tone }) {
   return (
     <div className={`stat ${tone ?? ''}`}>
       <div className="stat-label">
@@ -200,6 +348,7 @@ export function Stat({ label, value, help, tone }: { label: string; value: React
         {help && <Help text={help} />}
       </div>
       <div className="stat-value">{value}</div>
+      {sub && <div className="stat-sub">{sub}</div>}
     </div>
   );
 }
@@ -208,9 +357,9 @@ export function StatGrid({ children }: { children: ReactNode }) {
   return <div className="stat-grid">{children}</div>;
 }
 
-export function Collapsible({ title, children, defaultOpen = false }: { title: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+export function Collapsible({ title, children, defaultOpen = false, className = '' }: { title: ReactNode; children: ReactNode; defaultOpen?: boolean; className?: string }) {
   return (
-    <details className="collapsible" open={defaultOpen}>
+    <details className={`collapsible ${className}`.trim()} open={defaultOpen}>
       <summary>{title}</summary>
       <div className="collapsible-body">{children}</div>
     </details>
@@ -243,7 +392,13 @@ export function Modal({ title, open, onClose, closeLabel, children }: { title: s
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} className="modal" onClose={onClose} onCancel={onClose}>
+    <dialog
+      ref={ref}
+      className="modal"
+      onClose={onClose}
+      onCancel={onClose}
+      onClick={(e) => { if (e.target === ref.current) onClose(); }}
+    >
       <header className="card-head">
         <h2>{title}</h2>
         <button type="button" className="btn ghost" onClick={onClose}>{closeLabel}</button>

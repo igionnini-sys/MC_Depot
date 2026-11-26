@@ -1,13 +1,13 @@
 /** App shell (port of STRM.py main()). */
-import { useCallback, useEffect, useState } from 'react';
-import { CORRELATION_ASSETS, scenarioMatrix } from './config';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CORRELATION_ASSETS, scenarioMatrix, type ScenarioKey } from './config';
 import { totalDeposited } from './engine/stats';
 import type { SimulationRequest, SimulationResults } from './engine/types';
 import { ChartThemeContext, chartTheme } from './components/Chart';
 import { ParametersPanel } from './components/ParametersPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
 import { ResultsView, type ResultsBundle } from './components/ResultsView';
-import { Alert, Collapsible, Segmented } from './components/ui';
+import { Alert, Modal, Segmented } from './components/ui';
 import { I18nProvider, makeI18n, useI18n, type Lang, type TranslationKey } from './i18n';
 import { isAllocationValid, useAppState, type Action, type AppState, type Theme } from './state/store';
 import { useSimulation } from './state/useSimulation';
@@ -61,21 +61,36 @@ function validate(state: AppState): { error: TranslationKey } | { acc: AppState[
   return { acc, ret };
 }
 
+function inputSignature(state: AppState): string {
+  return JSON.stringify({
+    params: state.params,
+    assets: state.assets,
+    correlation: state.correlation,
+  });
+}
+
 function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => void }) {
   const { t, lang } = useI18n();
   const [view, setView] = useState<View>('parameters');
   const [bundle, setBundle] = useState<ResultsBundle | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const pendingMeta = useRef<{ signature: string; correlationScenario: ScenarioKey | null } | null>(null);
+  const currentSignature = useMemo(() => inputSignature(state), [state.params, state.assets, state.correlation]);
 
   const onDone = useCallback((results: SimulationResults, req: SimulationRequest) => {
     const p = req.params;
+    const meta = pendingMeta.current;
     setBundle({
       results,
       params: p,
       totalDeposited: totalDeposited(p.initialAmount, p.annualContribution, p.yearsToRetirement, p.adjustContributionInflation, p.inflation),
+      correlationScenario: meta?.correlationScenario ?? null,
+      inputSignature: meta?.signature,
     });
     setView('results');
-    requestAnimationFrame(() => document.querySelector('.pane-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
   }, []);
   const sim = useSimulation(onDone);
 
@@ -87,6 +102,10 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
       setView('portfolio');
       return;
     }
+    pendingMeta.current = {
+      signature: currentSignature,
+      correlationScenario: state.correlation.enabled ? state.correlation.scenario : null,
+    };
     sim.run({
       params: state.params,
       accumulationAssets: v.acc,
@@ -96,6 +115,10 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
         : null,
     });
   };
+
+  const isStale = Boolean(bundle?.inputSignature && bundle.inputSignature !== currentSignature);
+  const portfolioValid = isAllocationValid(state.assets.accumulation) && isAllocationValid(state.assets.retirement);
+  const mainView: 'portfolio' | 'results' = view === 'results' ? 'results' : 'portfolio';
 
   const running = sim.status.kind === 'running';
   const progress = running && sim.status.kind === 'running' ? sim.status.done / Math.max(1, sim.status.total) : 0;
@@ -133,28 +156,61 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
           </div>
         </div>
         <div className="topbar-actions">
+          <button type="button" className="btn ghost sm info-btn" aria-label={t('disclaimers_header')} title={t('disclaimers_header')} onClick={() => setShowInfo(true)}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 16v-4M12 8h.01" />
+            </svg>
+            <span className="info-btn-label">{t('info_button')}</span>
+          </button>
           <Segmented<Lang> ariaLabel={t('language_selector')} value={state.lang} onChange={(l) => dispatch({ type: 'lang', lang: l })}
             options={[{ value: 'it', label: 'IT' }, { value: 'en', label: 'EN' }]} />
           <Segmented<Theme> ariaLabel={t('theme')} value={state.theme} onChange={(th) => dispatch({ type: 'theme', theme: th })}
             options={[
-              { value: 'light', label: <span title={t('theme_light')}>☀</span> },
-              { value: 'system', label: <span title={t('theme_system')}>A</span> },
-              { value: 'dark', label: <span title={t('theme_dark')}>☾</span> },
+              { value: 'light', label: <ThemeIcon theme="light" />, ariaLabel: t('theme_light'), title: t('theme_light') },
+              { value: 'system', label: <ThemeIcon theme="system" />, ariaLabel: t('theme_system'), title: t('theme_system') },
+              { value: 'dark', label: <ThemeIcon theme="dark" />, ariaLabel: t('theme_dark'), title: t('theme_dark') },
             ]} />
         </div>
       </header>
 
-      <div className="layout" data-view={view}>
+      <div className="layout" data-view={view} data-main={mainView}>
         <aside className="pane pane-parameters">
-          <h2 className="section-title">{t('simulation_parameters')}</h2>
+          <div className="pane-head">
+            <h2 className="section-title">{t('simulation_parameters')}</h2>
+            <button type="button" className="btn ghost sm" onClick={() => setConfirmReset(true)}>
+              {t('reset_defaults')}
+            </button>
+          </div>
           <ParametersPanel state={state} dispatch={dispatch} />
           <div className="sticky-run">{runState}</div>
         </aside>
 
         <main className="pane pane-main">
-          <Collapsible title={t('disclaimers_header')}>
-            <Disclaimers />
-          </Collapsible>
+          <div className="desktop-tabs" role="tablist" aria-label={t('nav_sections')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mainView === 'portfolio'}
+              className={mainView === 'portfolio' ? 'on' : ''}
+              onClick={() => setView('portfolio')}
+            >
+              <NavIcon view="portfolio" />
+              <span>{t('nav_portfolio')}</span>
+              <span className={`dot ${portfolioValid ? 'ok' : 'bad'}`} aria-hidden />
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mainView === 'results'}
+              className={mainView === 'results' ? 'on' : ''}
+              onClick={() => setView('results')}
+            >
+              <NavIcon view="results" />
+              <span>{t('nav_results')}</span>
+              {bundle && <span className={`dot ${isStale ? 'warn' : 'ok'}`} aria-hidden />}
+            </button>
+          </div>
 
           <div className="pane-portfolio">
             {error && <Alert tone="danger">{error}</Alert>}
@@ -165,13 +221,19 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
             {sim.status.kind === 'error' && <Alert tone="danger">{t('simulation_error', sim.status.message)}</Alert>}
             {bundle ? (
               <>
-                <div className="result-badges">
-                  <Alert tone="success">{t('simulation_completed')} · {bundle.params.nSimulations.toLocaleString(lang)}</Alert>
-                  <Alert tone={bundle.params.useRealWithdrawal ? 'success' : 'info'}>
+                {isStale && <Alert tone="warning">{t('results_stale')}</Alert>}
+                <div className="result-chips">
+                  <span className={`chip ${isStale ? 'warn' : 'ok'}`}>
+                    <span className={`dot ${isStale ? 'warn' : 'ok'}`} aria-hidden />
+                    {t('simulations_chip', bundle.params.nSimulations.toLocaleString(lang))}
+                  </span>
+                  <span className={`chip ${bundle.params.useRealWithdrawal ? 'ok' : 'info'}`}>
                     {bundle.params.useRealWithdrawal ? t('used_real_withdrawal') : t('used_nominal_withdrawal')}
-                  </Alert>
-                  {bundle.results.correlationUsed && (
-                    <Alert tone="info">{t('used_correlation', t(`scenario_${state.correlation.scenario}` as TranslationKey))}</Alert>
+                  </span>
+                  {bundle.results.correlationUsed && bundle.correlationScenario && (
+                    <span className="chip info">
+                      {t('used_correlation', t(`scenario_${bundle.correlationScenario}` as TranslationKey))}
+                    </span>
                   )}
                 </div>
                 <ResultsView bundle={bundle} />
@@ -183,20 +245,83 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
             )}
           </div>
 
-          <footer className="footer">{t('footer')}</footer>
+          <footer className="footer">
+            <span>{t('footer')}</span>
+            {' · '}
+            <button type="button" className="footer-link" onClick={() => setShowInfo(true)}>
+              {t('disclaimers_header')}
+            </button>
+          </footer>
         </main>
       </div>
 
       <div className="mobile-run">{runState}</div>
-      <nav className="bottom-nav" aria-label="Sezioni">
-        {(['parameters', 'portfolio', 'results'] as View[]).map((v) => (
-          <button key={v} type="button" aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>
-            <NavIcon view={v} />
-            <span>{t(v === 'parameters' ? 'nav_parameters' : v === 'portfolio' ? 'nav_portfolio' : 'nav_results')}</span>
-          </button>
-        ))}
+      <nav className="bottom-nav" aria-label={t('nav_sections')}>
+        {(['parameters', 'portfolio', 'results'] as View[]).map((v) => {
+          const dotTone =
+            v === 'portfolio' && !portfolioValid ? 'bad'
+              : v === 'results' && bundle ? (isStale ? 'warn' : 'ok')
+                : null;
+          return (
+            <button key={v} type="button" aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>
+              <span className="nav-icon-wrap">
+                <NavIcon view={v} />
+                {dotTone && <span className={`dot nav-dot ${dotTone}`} aria-hidden />}
+              </span>
+              <span>{t(v === 'parameters' ? 'nav_parameters' : v === 'portfolio' ? 'nav_portfolio' : 'nav_results')}</span>
+            </button>
+          );
+        })}
       </nav>
+
+      <Modal title={t('disclaimers_header')} open={showInfo} onClose={() => setShowInfo(false)} closeLabel={t('close')}>
+        <Disclaimers />
+      </Modal>
+
+      <Modal title={t('reset_defaults_title')} open={confirmReset} onClose={() => setConfirmReset(false)} closeLabel={t('close')}>
+        <p className="muted">{t('reset_defaults_body')}</p>
+        <div className="btn-row modal-actions">
+          <button type="button" className="btn ghost" onClick={() => setConfirmReset(false)}>{t('cancel')}</button>
+          <button
+            type="button"
+            className="btn danger"
+            onClick={() => {
+              dispatch({ type: 'resetAll' });
+              setBundle(null);
+              setError(null);
+              setConfirmReset(false);
+            }}
+          >
+            {t('reset_defaults_confirm')}
+          </button>
+        </div>
+      </Modal>
     </div>
+  );
+}
+
+function ThemeIcon({ theme }: { theme: Theme }) {
+  const common = { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
+  if (theme === 'light') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+      </svg>
+    );
+  }
+  if (theme === 'dark') {
+    return (
+      <svg {...common}>
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </svg>
   );
 }
 

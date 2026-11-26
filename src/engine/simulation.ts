@@ -7,13 +7,13 @@
 import { createNormal, createRng, isPositiveSemiDefinite, nearestCorrelationMatrix, psdFactor } from './random';
 import { fitCensoredNormal } from './returns';
 import { CORRELATION_ASSETS, DEFAULT_CORRELATION_MATRIX } from '../config';
-import { mean, max, min, percentile, std } from './stats';
+import { mean, max, min, percentile, percentileSorted, std } from './stats';
 import { computePortfolioTaxProfile, type PortfolioTaxProfile } from '../tax/de';
 import { computeNlPortfolioCashShare } from '../tax/nl';
 import { computeItalianPortfolioProfile, type ItalianPortfolioProfile } from '../tax/it/brokerage';
 import { createTaxSession } from '../tax/registry';
 export { taxLimitFactor } from '../tax/common/limits';
-import type { Asset, SimulationRequest, SimulationResults, SummaryStats, TaxAnalysis, TaxDetails } from './types';
+import type { Asset, SimulationRequest, SimulationResults, SummaryStats, TaxAnalysis, TaxDetails, TrajectoryPercentiles } from './types';
 
 /**
  * Multiplier for fixed statutory tax limits (allowances, caps, brackets) at `yearFromStart` (0 = first year).
@@ -94,6 +94,7 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
 
   const normal = createNormal(createRng(req.seed));
   const n = p.nSimulations;
+  const totalYears = Math.max(0, Math.trunc(p.yearsToRetirement)) + Math.max(0, Math.trunc(p.yearsRetired));
   const out = {
     success: new Uint8Array(n),
     shortfallYears: new Uint8Array(n),
@@ -102,6 +103,8 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
     final: new Float64Array(n),
     realWithdrawal: new Float64Array(n),
   };
+  // Yearly columns for t = 1..totalYears (t = 0 is deterministic initialAmount).
+  const yearlyCols: Float64Array[] = Array.from({ length: totalYears }, () => new Float64Array(n));
   const taxesPaid = new Float64Array(n);
   const effectiveRates = new Float64Array(n);
   const finalWithdrawals = new Float64Array(n);
@@ -116,7 +119,7 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
   const step = Math.max(1, Math.floor(n / 100));
   for (let s = 0; s < n; s++) {
     if (onProgress && s % step === 0) onProgress(s, n);
-    const r = simulateOne(p, acc, ret, normal, accTaxProfile, retTaxProfile, accCashShare, retCashShare, itAccProfile, itRetProfile);
+    const r = simulateOne(p, acc, ret, normal, accTaxProfile, retTaxProfile, accCashShare, retCashShare, itAccProfile, itRetProfile, yearlyCols, s);
     out.success[s] = r.shortfallYears === 0 ? 1 : 0;
     out.shortfallYears[s] = r.shortfallYears;
     out.accumulation[s] = r.accumulationReal;
@@ -137,6 +140,24 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
   }
   onProgress?.(n, n);
 
+  const trajectory: TrajectoryPercentiles = {
+    p10: new Float64Array(totalYears + 1),
+    p25: new Float64Array(totalYears + 1),
+    p50: new Float64Array(totalYears + 1),
+    p75: new Float64Array(totalYears + 1),
+    p90: new Float64Array(totalYears + 1),
+  };
+  trajectory.p10[0] = trajectory.p25[0] = trajectory.p50[0] = trajectory.p75[0] = trajectory.p90[0] = p.initialAmount;
+  for (let y = 0; y < totalYears; y++) {
+    const col = yearlyCols[y];
+    col.sort();
+    trajectory.p10[y + 1] = percentileSorted(col, 10);
+    trajectory.p25[y + 1] = percentileSorted(col, 25);
+    trajectory.p50[y + 1] = percentileSorted(col, 50);
+    trajectory.p75[y + 1] = percentileSorted(col, 75);
+    trajectory.p90[y + 1] = percentileSorted(col, 90);
+  }
+
   const taxAnalysis: TaxAnalysis = {
     totalTaxes: summary(taxesPaid),
     effectiveTaxRate: summary(effectiveRates),
@@ -155,7 +176,7 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
           }
         : undefined,
   };
-  return { ...out, taxAnalysis, correlationUsed: useCorr };
+  return { ...out, taxAnalysis, correlationUsed: useCorr, trajectory };
 }
 
 function summary(v: Float64Array): SummaryStats {
@@ -198,6 +219,8 @@ function simulateOne(
   retCashShare = 0,
   itAccProfile?: ItalianPortfolioProfile,
   itRetProfile?: ItalianPortfolioProfile,
+  yearlyCols?: Float64Array[],
+  simIndex = 0,
 ): SingleResult {
   const inflation = p.inflation / 100;
   const yearsAcc = Math.trunc(p.yearsToRetirement);
@@ -212,6 +235,7 @@ function simulateOne(
   // Accumulation: returns → annual taxes → end-of-year contribution.
   for (let y = 0; y < yearsAcc; y++) {
     tax.onAccumulationYear(yearReturn(acc, normal, zA, cA), contribution, y, cA);
+    if (yearlyCols) yearlyCols[y][simIndex] = Math.max(0, tax.portfolioValue);
     if (p.adjustContributionInflation) contribution *= 1 + inflation;
   }
 
@@ -243,6 +267,7 @@ function simulateOne(
     taxSum += tax.totalTaxesPaid - taxBeforeYear;
     if (w.grossWithdrawal > 0) withdrawals++;
     if (y === yearsRet - 1) lastNetWithdrawal = w.netWithdrawal;
+    if (yearlyCols) yearlyCols[yearsAcc + y][simIndex] = Math.max(0, tax.portfolioValue);
     if (tax.portfolioValue <= 0) {
       if (p.withdrawal > 0) shortfallYears += yearsRet - y - 1;
       break;

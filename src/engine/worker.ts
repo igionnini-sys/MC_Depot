@@ -19,6 +19,11 @@ ctx.onmessage = (e: MessageEvent<SimulationRequest>) => {
       results.realWithdrawal.buffer,
       results.success.buffer,
       results.shortfallYears.buffer,
+      results.trajectory.p10.buffer,
+      results.trajectory.p25.buffer,
+      results.trajectory.p50.buffer,
+      results.trajectory.p75.buffer,
+      results.trajectory.p90.buffer,
     ]);
   } catch (err) {
     ctx.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) } satisfies WorkerMessage);

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { I18nProvider, makeI18n } from '../i18n';
-import { initialState } from '../state/store';
+import { initialState, isAllocationValid, reducer, totalAllocation } from '../state/store';
 import type { CountryCode } from '../tax/types';
 import { ParametersPanel } from './ParametersPanel';
 
@@ -48,5 +48,25 @@ describe('country-specific tax profile', () => {
     expect(hasLabel(html, t('kirchensteuer'))).toBe(false);
     expect(hasLabel(html, t('acc_marginal_tax_rate'))).toBe(false);
     expect(hasLabel(html, t('contribution_split_mode'))).toBe(false);
+  });
+
+  it('shows derived retirement timeline summary', () => {
+    const html = renderCountry('simplified');
+    expect(html).toContain(t('timeline_summary', 70, 2067, 95, 2092));
+  });
+});
+
+describe('portfolio allocation normalization', () => {
+  it('rescales active allocations proportionally to exact 100%', () => {
+    let state = initialState();
+    state = reducer(state, { type: 'resetAllocations', phase: 'accumulation' });
+    state = reducer(state, { type: 'updateAsset', phase: 'accumulation', index: 0, patch: { allocation: 10 } });
+    state = reducer(state, { type: 'updateAsset', phase: 'accumulation', index: 1, patch: { allocation: 10 } });
+    state = reducer(state, { type: 'updateAsset', phase: 'accumulation', index: 2, patch: { allocation: 10 } });
+
+    const normalized = reducer(state, { type: 'normalizeAllocations', phase: 'accumulation' });
+    expect(totalAllocation(normalized.assets.accumulation)).toBeCloseTo(100, 6);
+    expect(isAllocationValid(normalized.assets.accumulation)).toBe(true);
+    expect(totalAllocation(normalized.assets.retirement)).toBeCloseTo(100, 6);
   });
 });

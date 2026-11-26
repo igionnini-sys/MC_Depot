@@ -94,6 +94,15 @@ export interface TaxAnalysis {
   containers?: ContainerTaxBreakdown;
 }
 
+export interface TrajectoryPercentiles {
+  /** Nominal portfolio percentiles per year (index 0 = start, index yearsToRetirement = end of accumulation). */
+  p10: Float64Array;
+  p25: Float64Array;
+  p50: Float64Array;
+  p75: Float64Array;
+  p90: Float64Array;
+}
+
 export interface SimulationResults {
   /** 1 only when every scheduled withdrawal was funded (including exact final depletion). */
   success: Uint8Array;
@@ -109,4 +118,6 @@ export interface SimulationResults {
   realWithdrawal: Float64Array;
   taxAnalysis: TaxAnalysis;
   correlationUsed: boolean;
+  /** Yearly nominal wealth percentiles across accumulation and retirement. */
+  trajectory: TrajectoryPercentiles;
 }
