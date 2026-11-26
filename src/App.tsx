@@ -7,12 +7,16 @@ import { ChartThemeContext, chartTheme } from './components/Chart';
 import { ParametersPanel } from './components/ParametersPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
 import { ResultsView, type ResultsBundle } from './components/ResultsView';
+import { ModePicker, Wizard } from './components/Wizard';
 import { Alert, Modal, Segmented } from './components/ui';
 import { I18nProvider, makeI18n, useI18n, type Lang, type TranslationKey } from './i18n';
-import { isAllocationValid, useAppState, type Action, type AppState, type Theme } from './state/store';
+import { isAllocationValid, reducer, useAppState, type Action, type AppState, type Theme } from './state/store';
+import type { WizardAnswers } from './state/wizard';
 import { useSimulation } from './state/useSimulation';
 
 type View = 'parameters' | 'portfolio' | 'results';
+/** Full-screen guided flows shown instead of the parameter panels. */
+type Guided = 'welcome' | 'wizard' | null;
 
 const appName = 'AS_FInance';
 
@@ -76,6 +80,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [guided, setGuided] = useState<Guided>(state.onboarded ? null : 'welcome');
   const pendingMeta = useRef<{ signature: string; correlationScenario: ScenarioKey | null } | null>(null);
   const currentSignature = useMemo(() => inputSignature(state), [state.params, state.assets, state.correlation]);
 
@@ -94,26 +99,40 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
   }, []);
   const sim = useSimulation(onDone);
 
-  const run = () => {
+  const run = (s: AppState = state) => {
     setError(null);
-    const v = validate(state);
+    const v = validate(s);
     if ('error' in v) {
       setError(t(v.error));
       setView('portfolio');
       return;
     }
     pendingMeta.current = {
-      signature: currentSignature,
-      correlationScenario: state.correlation.enabled ? state.correlation.scenario : null,
+      signature: inputSignature(s),
+      correlationScenario: s.correlation.enabled ? s.correlation.scenario : null,
     };
     sim.run({
-      params: state.params,
+      params: s.params,
       accumulationAssets: v.acc,
       retirementAssets: v.ret,
-      correlation: state.correlation.enabled
-        ? { enabled: true, assets: CORRELATION_ASSETS, matrix: scenarioMatrix(state.correlation.scenario) }
+      correlation: s.correlation.enabled
+        ? { enabled: true, assets: CORRELATION_ASSETS, matrix: scenarioMatrix(s.correlation.scenario) }
         : null,
     });
+  };
+
+  const leaveGuided = () => {
+    if (!state.onboarded) dispatch({ type: 'onboarded' });
+    setGuided(null);
+  };
+  const finishWizard = (answers: WizardAnswers, runNow: boolean) => {
+    const action: Action = { type: 'applyWizard', answers };
+    const next = reducer(state, action);
+    dispatch(action);
+    setGuided(null);
+    setView('parameters');
+    requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+    if (runNow) run(next);
   };
 
   const isStale = Boolean(bundle?.inputSignature && bundle.inputSignature !== currentSignature);
@@ -137,7 +156,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
           </div>
         </>
       ) : (
-        <button type="button" className="btn primary block" onClick={run}>
+        <button type="button" className="btn primary block" onClick={() => run()}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M4 2.5v11l9-5.5z" fill="currentColor" /></svg>
           {t('run_simulation')}
         </button>
@@ -146,7 +165,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
   );
 
   return (
-    <div className="app">
+    <div className="app" data-mode={guided ? 'guided' : 'advanced'}>
       <header className="topbar">
         <div className="brand">
           <img src="icons/icon.svg" alt="" width="28" height="28" />
@@ -156,6 +175,15 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
           </div>
         </div>
         <div className="topbar-actions">
+          {!guided && (
+            <button type="button" className="btn ghost sm info-btn" aria-label={t('wizard_open')} title={t('wizard_open')} onClick={() => setGuided('wizard')}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <circle cx="12" cy="12" r="10" />
+                <path d="m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36z" />
+              </svg>
+              <span className="info-btn-label">{t('wizard_open_short')}</span>
+            </button>
+          )}
           <button type="button" className="btn ghost sm info-btn" aria-label={t('disclaimers_header')} title={t('disclaimers_header')} onClick={() => setShowInfo(true)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <circle cx="12" cy="12" r="10" />
@@ -174,6 +202,10 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
         </div>
       </header>
 
+      {guided === 'welcome' && <ModePicker onGuided={() => setGuided('wizard')} onAdvanced={leaveGuided} />}
+      {guided === 'wizard' && <Wizard state={state} onCancel={leaveGuided} onFinish={finishWizard} />}
+
+      {!guided && <>
       <div className="layout" data-view={view} data-main={mainView}>
         <aside className="pane pane-parameters">
           <div className="pane-head">
@@ -273,6 +305,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
           );
         })}
       </nav>
+      </>}
 
       <Modal title={t('disclaimers_header')} open={showInfo} onClose={() => setShowInfo(false)} closeLabel={t('close')}>
         <Disclaimers />

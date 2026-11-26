@@ -13,6 +13,7 @@ Lo stato completo dei lavori e le scelte architetturali sono documentati in [PRO
   - **Germania (`de`)**: FIFO per strumento, ribilanciamenti tassati, distribuzioni/interessi annuali, perdite riportabili e confronto con la tassazione progressiva in pensione. Vorabpauschale per singolo fondo, proporzione mensile sugli acquisti e tassazione a gennaio successivo. *Altersvorsorgedepot* 2027 con contributi agevolati/non agevolati separati, Zulagen, rimborsi reinvestiti e piano di erogazione fino ad almeno 85 anni; tariffa progressiva datata con arrotondamenti e Soli.
   - **Italia (`it`)**: conto titoli con costo medio per strumento, aliquote per fondi/titoli/liquidità, minusvalenze e bollo + fondo pensione con limite di deduzione datato e tassazione stimata. Vedi ipotesi e limiti sotto.
   - **Paesi Bassi (`nl`)**: *Box 3* (*Overbruggingswet box 3*, franchigia *heffingsvrij vermogen* singolo/coppia, rendimenti forfettari differenziati tra liquidità `Cash` e altri investimenti, aliquota 36% annua, prelievi esenti da capital gain alla vendita).
+- **Due modalità d'uso**: *procedura guidata* (una decina di domande: età, pensione, risparmi, rendita desiderata, paese, situazione fiscale, propensione al rischio) che compila i parametri e può avviare subito la simulazione, oppure *modalità avanzata* con tutti i pannelli. Al termine della procedura ogni parametro resta modificabile nell'interfaccia completa.
 - **Bilingue (IT/EN)**, tema chiaro/scuro/sistema e funzionamento offline (PWA).
 
 ## Fiscalità tedesca: revisione del 25 novembre 2026

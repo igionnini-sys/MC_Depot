@@ -3,6 +3,7 @@ import { useEffect, useReducer } from 'react';
 import { DEFAULT_ACCUMULATION_PROFILE, DEFAULT_RETIREMENT_PROFILE, getProfileData, migrateAssetDefaults, type ScenarioKey } from '../config';
 import type { Asset, SimulationParams } from '../engine/types';
 import type { Lang } from '../i18n';
+import { applyWizardAnswers, type WizardAnswers } from './wizard';
 
 export type Phase = 'accumulation' | 'retirement';
 export type Theme = 'system' | 'light' | 'dark';
@@ -15,6 +16,8 @@ export interface AppState {
   selectedProfile: Record<Phase, string>;
   assets: Record<Phase, Asset[]>;
   correlation: { enabled: boolean; scenario: ScenarioKey };
+  /** False until the user has picked guided or advanced mode on first launch. */
+  onboarded: boolean;
 }
 
 export const DEFAULT_PARAMS: SimulationParams = {
@@ -64,6 +67,8 @@ export type Action =
   | { type: 'balanceAllocations'; phase: Phase }
   | { type: 'normalizeAllocations'; phase: Phase }
   | { type: 'correlation'; enabled?: boolean; scenario?: ScenarioKey }
+  | { type: 'applyWizard'; answers: WizardAnswers }
+  | { type: 'onboarded' }
   | { type: 'resetAll' };
 
 export const STORAGE_KEY = 'finret.state.v2';
@@ -80,6 +85,7 @@ export function initialState(): AppState {
     selectedProfile: { accumulation: DEFAULT_ACCUMULATION_PROFILE, retirement: DEFAULT_RETIREMENT_PROFILE },
     assets: { accumulation: acc, retirement: acc.map((a) => ({ ...a })) },
     correlation: { enabled: true, scenario: 'normal_times' },
+    onboarded: false,
   };
 }
 
@@ -100,6 +106,8 @@ export function migrateState(saved: Partial<AppState> | null | undefined, base: 
       retirement: saved.assets.retirement?.length ? migrateAssetDefaults(saved.assets.retirement) : base.assets.retirement,
     } : base.assets,
     correlation: { ...base.correlation, ...saved.correlation },
+    // States saved before the guided mode existed belong to users who already know the app.
+    onboarded: saved.onboarded ?? true,
   };
 }
 
@@ -187,8 +195,12 @@ export function reducer(s: AppState, a: Action): AppState {
         ...s,
         correlation: { enabled: a.enabled ?? s.correlation.enabled, scenario: a.scenario ?? s.correlation.scenario },
       };
+    case 'applyWizard':
+      return applyWizardAnswers(s, a.answers);
+    case 'onboarded':
+      return { ...s, onboarded: true };
     case 'resetAll':
-      return { ...initialState(), lang: s.lang, theme: s.theme };
+      return { ...initialState(), lang: s.lang, theme: s.theme, onboarded: s.onboarded };
   }
 }
 

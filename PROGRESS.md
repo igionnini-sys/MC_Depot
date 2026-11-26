@@ -1,7 +1,7 @@
 # FinRet — Avanzamento del progetto
 
 > File di avanzamento separato. Aggiornarlo a ogni passo (stato, decisioni, problemi aperti).
-> Ultimo aggiornamento: **2026-11-25**
+> Ultimo aggiornamento: **2026-11-26**
 
 ## Obiettivo
 
@@ -88,6 +88,18 @@ Piano: [docs/piano-fiscalita-multipaese.md](docs/piano-fiscalita-multipaese.md) 
 
 Attenzione: i parametri dell'Altersvorsorgedepot 2027 provengono dalle note dell'utente e vanno **verificati sul testo di legge definitivo** (`verified: false` finché non confermati).
 
+### Fase 5 — Modalità guidata ✅
+
+- [x] Schermata iniziale al primo avvio: scelta tra **Procedura guidata** e **Modalità avanzata** (flag `onboarded` nello stato; gli stati salvati prima di questa versione sono considerati già `onboarded`, quindi gli utenti esistenti non la vedono)
+- [x] Pulsante «Guidata» nella barra in alto per riaprire la procedura in qualsiasi momento; la procedura parte precompilata con i parametri attuali
+- [x] Domande, una per schermata: età, età della pensione, età fino a cui pianificare, capitale iniziale, investimento **mensile** (convertito in annuo), rendita **mensile** desiderata in euro di oggi (prelievo reale), paese fiscale, situazione fiscale (solo DE/IT/NL: stato familiare, figli, scaglione di reddito → aliquota marginale), propensione al rischio (profili Protettivo/Conservativo/Moderato/Aggressivo), riduzione del rischio in pensione (profilo un gradino più prudente)
+- [x] Domande saltate quando non servono (versamento se già in pensione, situazione fiscale per il regime semplificato, riduzione del rischio con il profilo più prudente)
+- [x] Riepilogo finale con «Modifica» per ogni risposta, poi **Avvia simulazione** oppure **Applica e modifica nel dettaglio** (si torna all'interfaccia esistente con tutti i parametri compilati)
+- [x] Le impostazioni non chieste (inflazione, correlazioni, numero di simulazioni, opzioni fiscali avanzate) restano invariate; il portafoglio viene sostituito dal profilo scelto
+- [x] Logica in `src/state/wizard.ts` (funzione pura `applyWizardAnswers`, azione `applyWizard` nel reducer), interfaccia in `src/components/Wizard.tsx`, traduzioni IT/EN, test in `src/state/wizard.test.ts`
+
+Scaglioni usati per l'aliquota marginale (indicativi): Italia IRPEF 23% / 33% / 43% (fino a 28.000 €, 28.000–50.000 €, oltre 50.000 €); Germania ≈20% / 30% / 38% / 42% per reddito imponibile per persona.
+
 ### Idee per il futuro (non presenti nell'originale)
 
 - Editor della matrice di correlazione personalizzata (esisteva nel codice originale ma non era collegato all'interfaccia)
@@ -153,3 +165,5 @@ FinRet/
 - **2026-11-25** — Correzioni della review tedesca: successo basato sui prelievi effettivamente finanziati, media sul pensionamento completo, parametri ESt/Soli 2025–2026 e Basiszins 2026 verificati; AVD con deduzione corretta, requisiti e scadenza Zulagen, rimborso reinvestito, capitale agevolato/non agevolato distinto e piano di erogazione. Deposito con lotti FIFO per strumento, rendimenti separati, perdite riportabili, interessi/distribuzioni, ribilanciamenti tassati, Vorabpauschale nell'anno successivo, finanziamento delle imposte con vendite e Günstigerprüfung in pensione. Aggiunti 31 test di regressione e opzioni fiscali IT/EN. Il gross-up usa iterazione a punto fisso per rispettare gli arrotondamenti, mantenendo il benchmark del caso tedesco a un asset sotto 500 ms per 10.000 simulazioni.
 
 Validazione della revisione: **85/85 test passati**, build TypeScript/Vite riuscita; benchmark tedesco a un asset **375 ms per 10.000 simulazioni** nell'ultima esecuzione. Verificati inoltre il rendering server di parametri e risultati IT, le nuove traduzioni e 1.000 simulazioni con il portafoglio predefinito (risultati finiti e non negativi).
+
+- **2026-11-26** — Modalità guidata: schermata di scelta al primo avvio, procedura a domande con riepilogo modificabile, applicazione dei parametri e avvio diretto della simulazione; ritorno all'interfaccia completa per le modifiche. 120/120 test passati, build riuscita, percorso completo verificato in Edge headless su desktop e mobile senza errori in console.
