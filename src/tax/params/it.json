@@ -25,6 +25,10 @@
       "source": "Art. 8, comma 4, D.Lgs. 252/2005, come modificato dalla L. 199/2025, art. 1 comma 201",
       "verified": true
     },
+    "taxRefund": {
+      "reinvestInBrokerage": true,
+      "note": "Modello: il risparmio IRPEF della deduzione viene reinvestito nel conto titoli nello stesso anno (come il rimborso AVD tedesco)"
+    },
     "returnTax": {
       "ordinaryRate": 0.20,
       "governmentRate": 0.125,

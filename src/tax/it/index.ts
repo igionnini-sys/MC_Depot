@@ -24,6 +24,15 @@ export function italianPensionPayoutTaxRate(participationYears: number): number 
   return Math.max(p.minRate, Math.min(p.baseRate, rate));
 }
 
+/** Default age at which the fund pays out: the statutory old-age pension age (pensione di vecchiaia). */
+export const IT_DEFAULT_PENSION_ACCESS_AGE = 67;
+
+/** Age from which the supplementary fund pays its benefits. */
+export function italianPensionAccessAge(params: Pick<SimulationParams, 'itPensionAccessAge'>): number {
+  const age = params.itPensionAccessAge;
+  return typeof age === 'number' && Number.isFinite(age) ? age : IT_DEFAULT_PENSION_ACCESS_AGE;
+}
+
 /** Ordinary annual deduction limit; future years use the latest enacted value. */
 export function italianPensionDeductionLimit(calendarYear: number): number {
   return calendarYear < 2026 ? itParams.pensionFund.deductibilityCap.before2026 : itParams.pensionFund.deductibilityCap.from2026;
@@ -240,12 +249,16 @@ export class ItalyTaxSession implements TaxSession {
         contribution, this.params.contributionSplitMode, this.params.manualAvdContribution ?? cap, limitFactor, calendarYear,
       );
       if (pensionOwn > 0) {
+        const refundsBefore = this.pensionFund.totalTaxRefunds;
         this.pensionFund.addContributionFast(
           pensionOwn,
           this.params.accumulationMarginalTaxRate ?? 35,
           cap,
           (this.params.itPensionDeductibleShare ?? 100) / 100,
         );
+        // The IRPEF saved through the deduction is money back to the saver: keep it invested, not lost.
+        const refund = this.pensionFund.totalTaxRefunds - refundsBefore;
+        if (refund > 0 && itParams.pensionFund.taxRefund.reinvestInBrokerage) this.brokerage.addContribution(refund, false);
       }
       if (brokContrib > 0) {
         this.brokerage.addContribution(brokContrib);
@@ -263,8 +276,10 @@ export class ItalyTaxSession implements TaxSession {
   withdraw(requestedNetAmount: number, yearIndex = 0): WithdrawalResult {
     const requested = Math.max(0, requestedNetAmount);
     const calendarYear = (this.params.startYear ?? 2027) + Math.trunc(this.params.yearsToRetirement) + yearIndex;
-    // Annual events occur at year-end, so the 31 October 2026 start is representable in 2026.
-    const eligible = !!this.params.itPensionEligibleAtRetirement && this.pensionFund.participationYears >= 5 && calendarYear >= 2026;
+    // Benefits start once the statutory pension requirements are met (access age) with at least five years
+    // of participation. Annual events occur at year-end, so the 31 October 2026 start is representable in 2026.
+    const age = (this.params.currentAge ?? 30) + Math.trunc(this.params.yearsToRetirement) + yearIndex;
+    const eligible = age >= italianPensionAccessAge(this.params) && this.pensionFund.participationYears >= 5 && calendarYear >= 2026;
     if (eligible && this.payoutStartIndex === undefined && this.pensionFund.portfolioValue > 0) {
       this.payoutStartIndex = yearIndex;
     }

@@ -50,6 +50,8 @@ export interface SimulationRequest {
   retirementAssets: Asset[];
   correlation: CorrelationSettings | null;
   seed?: number;
+  /** Skip the per-year trajectory (faster; used by searches that only need success rates). */
+  lite?: boolean;
 }
 
 export interface TaxDetails {
@@ -85,6 +87,11 @@ export interface ContainerTaxBreakdown {
   pensionTaxesMean: number;
   stateSubsidiesMean: number;
   extraTaxRefundsMean: number;
+  /** Medians across simulations: the values shown in the results. */
+  brokerageTaxesMedian: number;
+  pensionTaxesMedian: number;
+  stateSubsidiesMedian: number;
+  extraTaxRefundsMedian: number;
 }
 
 export interface TaxAnalysis {

@@ -1,6 +1,6 @@
 /** Result charts (port of the Plotly charts in results_display.py). */
 import { useMemo } from 'react';
-import { boxStats, corrcoef, histogram, histogram2d, max, mean, min, type HistogramBin } from '../engine/stats';
+import { boxStats, corrcoef, histogram, histogram2d, max, min, type HistogramBin } from '../engine/stats';
 import type { SimulationParams, SimulationResults } from '../engine/types';
 import { useI18n, type Lang } from '../i18n';
 import { baseOption, Chart, compactEur, useChartTheme, type ChartTheme, type EChartsOption } from './Chart';
@@ -277,8 +277,12 @@ export function ComparisonCharts({ results, finalReal }: { results: SimulationRe
   const th = useChartTheme();
   const nominal = results.final;
   const r = useMemo(() => corrcoef(finalReal, nominal), [finalReal, nominal]);
-  const avgNom = mean(nominal);
-  const impact = avgNom > 0 ? (mean(finalReal) / avgNom) * 100 : 0;
+  // Real = nominal deflated by the same factor in every scenario, so any non-zero pair gives the ratio
+  // (a median would be 0 whenever most portfolios are depleted).
+  const impact = useMemo(() => {
+    for (let i = 0; i < nominal.length; i++) if (nominal[i] > 0) return (finalReal[i] / nominal[i]) * 100;
+    return NaN;
+  }, [nominal, finalReal]);
 
   const scatter = useMemo(() => {
     const lo = Math.min(min(finalReal), min(nominal)), hi = Math.max(max(finalReal), max(nominal));
@@ -351,7 +355,7 @@ export function VarDistributionChart({ values, risk }: { values: Num; risk: Phas
     const markers = [
       marker('VaR 5%', risk.var5, th.warn, 'dashed'),
       marker('CVaR 5%', risk.cvar5, th.critical, 'solid'),
-      marker(t('mean'), risk.mean, th.good, 'dotted'),
+      marker(t('median'), risk.median, th.good, 'dotted'),
     ];
     return {
       ...base,
@@ -388,7 +392,7 @@ export function PhaseComparisonChart({ phases }: { phases: (PhaseRisk & { name: 
       series: [
         bar('VaR 5%', th.series[0], phases.map((p) => p.var5)),
         bar('CVaR 5%', th.series[1], phases.map((p) => p.cvar5)),
-        bar(t('mean'), th.series[2], phases.map((p) => p.mean)),
+        bar(t('median'), th.series[2], phases.map((p) => p.median)),
       ],
     };
   }, [phases, th, lang, t, eur]);

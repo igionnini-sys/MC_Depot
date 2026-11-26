@@ -104,17 +104,18 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
     realWithdrawal: new Float64Array(n),
   };
   // Yearly columns for t = 1..totalYears (t = 0 is deterministic initialAmount).
-  const yearlyCols: Float64Array[] = Array.from({ length: totalYears }, () => new Float64Array(n));
+  // `lite` runs (used by searches over the withdrawal) skip the per-year trajectory.
+  const yearlyCols: Float64Array[] | undefined = req.lite ? undefined : Array.from({ length: totalYears }, () => new Float64Array(n));
   const taxesPaid = new Float64Array(n);
   const effectiveRates = new Float64Array(n);
   const finalWithdrawals = new Float64Array(n);
   const hasContainers = !!p.taxCountry && p.taxCountry !== 'simplified';
   const brokFinals = hasContainers ? new Float64Array(n) : null;
   const pensFinals = hasContainers ? new Float64Array(n) : null;
-  let sumBrokTax = 0;
-  let sumPensTax = 0;
-  let sumSubsidies = 0;
-  let sumExtraRefunds = 0;
+  const brokTaxes = hasContainers ? new Float64Array(n) : null;
+  const pensTaxes = hasContainers ? new Float64Array(n) : null;
+  const subsidies = hasContainers ? new Float64Array(n) : null;
+  const extraRefunds = hasContainers ? new Float64Array(n) : null;
 
   const step = Math.max(1, Math.floor(n / 100));
   for (let s = 0; s < n; s++) {
@@ -129,13 +130,13 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
     taxesPaid[s] = r.tax.totalTaxesPaid;
     effectiveRates[s] = r.tax.totalWithdrawals > 0 ? (r.tax.totalTaxesPaid / r.tax.totalWithdrawals) * 100 : 0;
     finalWithdrawals[s] = r.tax.finalWithdrawal;
-    if (hasContainers && brokFinals && pensFinals) {
+    if (brokFinals && pensFinals && brokTaxes && pensTaxes && subsidies && extraRefunds) {
       brokFinals[s] = r.tax.brokerageFinalValue ?? 0;
       pensFinals[s] = r.tax.pensionFinalValue ?? 0;
-      sumBrokTax += r.tax.brokerageTaxesPaid ?? 0;
-      sumPensTax += r.tax.pensionTaxesPaid ?? 0;
-      sumSubsidies += r.tax.stateSubsidiesReceived ?? 0;
-      sumExtraRefunds += r.tax.extraTaxRefundsReceived ?? 0;
+      brokTaxes[s] = r.tax.brokerageTaxesPaid ?? 0;
+      pensTaxes[s] = r.tax.pensionTaxesPaid ?? 0;
+      subsidies[s] = r.tax.stateSubsidiesReceived ?? 0;
+      extraRefunds[s] = r.tax.extraTaxRefundsReceived ?? 0;
     }
   }
   onProgress?.(n, n);
@@ -148,7 +149,7 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
     p90: new Float64Array(totalYears + 1),
   };
   trajectory.p10[0] = trajectory.p25[0] = trajectory.p50[0] = trajectory.p75[0] = trajectory.p90[0] = p.initialAmount;
-  for (let y = 0; y < totalYears; y++) {
+  for (let y = 0; yearlyCols && y < totalYears; y++) {
     const col = yearlyCols[y];
     col.sort();
     trajectory.p10[y + 1] = percentileSorted(col, 10);
@@ -163,16 +164,20 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
     effectiveTaxRate: summary(effectiveRates),
     avgFinalWithdrawal: mean(finalWithdrawals),
     containers:
-      hasContainers && brokFinals && pensFinals && n > 0
+      brokFinals && pensFinals && brokTaxes && pensTaxes && subsidies && extraRefunds && n > 0
         ? {
             brokerageFinalMean: mean(brokFinals),
             brokerageFinalMedian: percentile(brokFinals, 50),
             pensionFinalMean: mean(pensFinals),
             pensionFinalMedian: percentile(pensFinals, 50),
-            brokerageTaxesMean: sumBrokTax / n,
-            pensionTaxesMean: sumPensTax / n,
-            stateSubsidiesMean: sumSubsidies / n,
-            extraTaxRefundsMean: sumExtraRefunds / n,
+            brokerageTaxesMean: mean(brokTaxes),
+            pensionTaxesMean: mean(pensTaxes),
+            stateSubsidiesMean: mean(subsidies),
+            extraTaxRefundsMean: mean(extraRefunds),
+            brokerageTaxesMedian: percentile(brokTaxes, 50),
+            pensionTaxesMedian: percentile(pensTaxes, 50),
+            stateSubsidiesMedian: percentile(subsidies, 50),
+            extraTaxRefundsMedian: percentile(extraRefunds, 50),
           }
         : undefined,
   };
@@ -247,11 +252,13 @@ function simulateOne(
   let taxSum = 0;
   let lastNetWithdrawal = 0;
   let shortfallYears = 0;
+  let drawnYears = 0;
   for (let y = 0; y < yearsRet; y++) {
     const taxBeforeYear = tax.totalTaxesPaid;
     const nominal = yearReturn(ret, normal, zR, cR);
+    drawnYears = y + 1;
     const value = tax.applyRetirementReturn(nominal, y, cR);
-    if (value <= 0) {
+    if (value <= 0 && !tax.hasLifetimeIncome) {
       taxSum += tax.totalTaxesPaid - taxBeforeYear;
       if (p.withdrawal > 0) shortfallYears += yearsRet - y;
       break;
@@ -268,11 +275,15 @@ function simulateOne(
     if (w.grossWithdrawal > 0) withdrawals++;
     if (y === yearsRet - 1) lastNetWithdrawal = w.netWithdrawal;
     if (yearlyCols) yearlyCols[yearsAcc + y][simIndex] = Math.max(0, tax.portfolioValue);
-    if (tax.portfolioValue <= 0) {
+    // An empty portfolio ends the plan, unless a lifelong annuity keeps paying in the following years.
+    if (tax.portfolioValue <= 0 && !tax.hasLifetimeIncome) {
       if (p.withdrawal > 0) shortfallYears += yearsRet - y - 1;
       break;
     }
   }
+  // Draw the returns of the years a depleted plan skips, so every scenario consumes the same random numbers
+  // whatever the withdrawal: scenario k then faces the same markets in every run with the same seed.
+  for (let y = drawnYears; y < yearsRet; y++) yearReturn(ret, normal, zR, cR);
 
   return {
     shortfallYears,

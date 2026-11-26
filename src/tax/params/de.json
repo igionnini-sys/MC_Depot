@@ -203,8 +203,32 @@
     },
     "payoutCapitalFactor": {
       "value": 0.8,
+      "note": "Legal floor of each plan installment: 80% of the remaining capital divided by the remaining payout period",
       "source": "https://www.recht.bund.de/bgbl/1/2026/156/VO.html",
       "verified": true
+    },
+    "payoutPlanShare": {
+      "value": 1,
+      "note": "Model choice: each installment is the remaining capital divided by the remaining years (100%), above the 80% legal floor, so the plan consumes the capital evenly instead of leaving a large final payment",
+      "verified": true
+    },
+    "annuity": {
+      "defaultMonthlyPer10k": {
+        "value": 30,
+        "note": "Indicative Rentenfaktor RF30 (EUR of monthly lifelong annuity per EUR 10,000 of capital) at the usual start ages; depends on age, tariff and insurer",
+        "verified": false
+      },
+      "ertragsanteil": {
+        "note": "Taxable share of lifelong annuities financed by unsubsidized contributions, by age at annuity start",
+        "table": { "60": 0.22, "61": 0.22, "62": 0.21, "63": 0.2, "64": 0.19, "65": 0.18, "66": 0.18, "67": 0.17, "68": 0.16, "69": 0.15, "70": 0.15, "71": 0.14, "72": 0.13, "73": 0.13, "74": 0.12, "75": 0.11 },
+        "source": "https://www.gesetze-im-internet.de/estg/__22.html (section 22 no.5 sentence 2a with no.1 sentence 3a bb)",
+        "verified": true
+      }
+    },
+    "smallPension": {
+      "monthlyThreshold": 59,
+      "note": "Kleinbetragsrente: below this monthly payment the whole capital may be paid at once (value from the user's 2026 notes)",
+      "verified": false
     },
     "payoutRecalculationYears": {
       "value": 3,

@@ -218,3 +218,25 @@ describe('simulation', () => {
     expect(session.portfolioValue).toBe(1000);
   });
 });
+
+describe('portfolio floor', () => {
+  const minOf = (a: ArrayLike<number>) => Math.min(...Array.from(a));
+
+  it('never reports a portfolio below zero, even when withdrawals exhaust it', () => {
+    const risky: Asset = { name: 'Stocks', allocation: 100, ter: 0.3, return: 7, volatility: 16, min_return: -45, max_return: 50 };
+    for (const taxCountry of ['simplified', 'de', 'it', 'nl'] as const) {
+      const r = runSimulation({
+        params: { ...DEFAULT_PARAMS, taxCountry, yearsToRetirement: 10, yearsRetired: 30, withdrawal: 60000, nSimulations: 400 },
+        accumulationAssets: [risky], retirementAssets: [risky], correlation: null, seed: 11,
+      });
+      expect(minOf(r.final), taxCountry).toBeGreaterThanOrEqual(0);
+      expect(minOf(r.accumulationNominal), taxCountry).toBeGreaterThanOrEqual(0);
+      expect(minOf(r.trajectory.p10), taxCountry).toBeGreaterThanOrEqual(0);
+      // The plan is clearly unaffordable: most scenarios end exactly at zero. Pension containers (DE/IT)
+      // can keep capital that their payout rules do not release, so only fully liquid regimes are checked.
+      if (taxCountry === 'simplified' || taxCountry === 'nl') expect(percentile(r.final, 50), taxCountry).toBe(0);
+      const c = r.taxAnalysis.containers;
+      if (c) expect(c.brokerageTaxesMedian, taxCountry).toBeGreaterThanOrEqual(0);
+    }
+  });
+});

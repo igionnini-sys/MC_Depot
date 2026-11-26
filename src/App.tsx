@@ -7,16 +7,17 @@ import { ChartThemeContext, chartTheme } from './components/Chart';
 import { ParametersPanel } from './components/ParametersPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
 import { ResultsView, type ResultsBundle } from './components/ResultsView';
-import { ModePicker, Wizard } from './components/Wizard';
+import { HomeScreen, Wizard, WizardIcon } from './components/Wizard';
 import { Alert, Modal, Segmented } from './components/ui';
 import { I18nProvider, makeI18n, useI18n, type Lang, type TranslationKey } from './i18n';
 import { isAllocationValid, reducer, useAppState, type Action, type AppState, type Theme } from './state/store';
 import type { WizardAnswers } from './state/wizard';
 import { useSimulation } from './state/useSimulation';
+import { useSustainable } from './state/useSustainable';
 
 type View = 'parameters' | 'portfolio' | 'results';
-/** Full-screen guided flows shown instead of the parameter panels. */
-type Guided = 'welcome' | 'wizard' | null;
+/** Home screen (choice of mode), the Wizard questionnaire, or the full manual interface. */
+type Screen = 'home' | 'wizard' | 'manual';
 
 const appName = 'AS_FInance';
 
@@ -80,9 +81,14 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
-  const [guided, setGuided] = useState<Guided>(state.onboarded ? null : 'welcome');
+  const [screen, setScreen] = useState<Screen>('home');
   const pendingMeta = useRef<{ signature: string; correlationScenario: ScenarioKey | null } | null>(null);
   const currentSignature = useMemo(() => inputSignature(state), [state.params, state.assets, state.correlation]);
+
+  // The sustainable-withdrawal search starts once the main results are in, on the same inputs.
+  const sustain = useSustainable();
+  const startSustainable = useRef(sustain.run);
+  startSustainable.current = sustain.run;
 
   const onDone = useCallback((results: SimulationResults, req: SimulationRequest) => {
     const p = req.params;
@@ -96,11 +102,13 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
     });
     setView('results');
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    startSustainable.current(req);
   }, []);
   const sim = useSimulation(onDone);
 
   const run = (s: AppState = state) => {
     setError(null);
+    sustain.cancel();
     const v = validate(s);
     if ('error' in v) {
       setError(t(v.error));
@@ -121,15 +129,23 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
     });
   };
 
-  const leaveGuided = () => {
-    if (!state.onboarded) dispatch({ type: 'onboarded' });
-    setGuided(null);
+  /** Uses a sustainable amount as the planned withdrawal and runs the simulation again. */
+  const applyWithdrawal = (annual: number) => {
+    const action: Action = { type: 'param', key: 'withdrawal', value: annual };
+    const next = reducer(state, action);
+    dispatch(action);
+    run(next);
+  };
+
+  const goTo = (next: Screen) => {
+    setScreen(next);
+    requestAnimationFrame(() => window.scrollTo({ top: 0 }));
   };
   const finishWizard = (answers: WizardAnswers, runNow: boolean) => {
     const action: Action = { type: 'applyWizard', answers };
     const next = reducer(state, action);
     dispatch(action);
-    setGuided(null);
+    setScreen('manual');
     setView('parameters');
     requestAnimationFrame(() => window.scrollTo({ top: 0 }));
     if (runNow) run(next);
@@ -165,23 +181,20 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
   );
 
   return (
-    <div className="app" data-mode={guided ? 'guided' : 'advanced'}>
+    <div className="app" data-mode={screen}>
       <header className="topbar">
-        <div className="brand">
+        <button type="button" className="brand brand-btn" title={t('home_screen')} aria-label={`${appName} · ${t('home_screen')}`} onClick={() => goTo('home')}>
           <img src="icons/icon.svg" alt="" width="28" height="28" />
           <div>
             <div className="brand-name">{appName}</div>
             <div className="brand-sub">{t('main_title')}</div>
           </div>
-        </div>
+        </button>
         <div className="topbar-actions">
-          {!guided && (
-            <button type="button" className="btn ghost sm info-btn" aria-label={t('wizard_open')} title={t('wizard_open')} onClick={() => setGuided('wizard')}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <circle cx="12" cy="12" r="10" />
-                <path d="m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36z" />
-              </svg>
-              <span className="info-btn-label">{t('wizard_open_short')}</span>
+          {screen === 'manual' && (
+            <button type="button" className="btn primary sm wizard-top-btn" title={t('wizard_open')} onClick={() => goTo('wizard')}>
+              <WizardIcon size={16} />
+              {t('wizard_open_short')}
             </button>
           )}
           <button type="button" className="btn ghost sm info-btn" aria-label={t('disclaimers_header')} title={t('disclaimers_header')} onClick={() => setShowInfo(true)}>
@@ -202,10 +215,10 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
         </div>
       </header>
 
-      {guided === 'welcome' && <ModePicker onGuided={() => setGuided('wizard')} onAdvanced={leaveGuided} />}
-      {guided === 'wizard' && <Wizard state={state} onCancel={leaveGuided} onFinish={finishWizard} />}
+      {screen === 'home' && <HomeScreen onWizard={() => goTo('wizard')} onManual={() => goTo('manual')} />}
+      {screen === 'wizard' && <Wizard state={state} onHome={() => goTo('home')} onExit={() => goTo('manual')} onFinish={finishWizard} />}
 
-      {!guided && <>
+      {screen === 'manual' && <>
       <div className="layout" data-view={view} data-main={mainView}>
         <aside className="pane pane-parameters">
           <div className="pane-head">
@@ -268,7 +281,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
                     </span>
                   )}
                 </div>
-                <ResultsView bundle={bundle} />
+                <ResultsView bundle={bundle} sustainable={isStale ? undefined : sustain.state} onUseWithdrawal={applyWithdrawal} />
               </>
             ) : (
               <div className="empty">
@@ -288,24 +301,32 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
       </div>
 
       <div className="mobile-run">{runState}</div>
-      <nav className="bottom-nav" aria-label={t('nav_sections')}>
-        {(['parameters', 'portfolio', 'results'] as View[]).map((v) => {
-          const dotTone =
-            v === 'portfolio' && !portfolioValid ? 'bad'
-              : v === 'results' && bundle ? (isStale ? 'warn' : 'ok')
-                : null;
-          return (
-            <button key={v} type="button" aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>
-              <span className="nav-icon-wrap">
-                <NavIcon view={v} />
-                {dotTone && <span className={`dot nav-dot ${dotTone}`} aria-hidden />}
-              </span>
-              <span>{t(v === 'parameters' ? 'nav_parameters' : v === 'portfolio' ? 'nav_portfolio' : 'nav_results')}</span>
-            </button>
-          );
-        })}
-      </nav>
       </>}
+
+      {screen !== 'home' && (
+        <nav className="bottom-nav" aria-label={t('nav_sections')}>
+          <button type="button" className="nav-wizard" aria-current={screen === 'wizard' ? 'page' : undefined} onClick={() => goTo('wizard')}>
+            <span className="nav-icon-wrap"><WizardIcon size={22} /></span>
+            <span>{t('wizard_open_short')}</span>
+          </button>
+          {(['parameters', 'portfolio', 'results'] as View[]).map((v) => {
+            const dotTone =
+              v === 'portfolio' && !portfolioValid ? 'bad'
+                : v === 'results' && bundle ? (isStale ? 'warn' : 'ok')
+                  : null;
+            return (
+              <button key={v} type="button" aria-current={screen === 'manual' && view === v ? 'page' : undefined}
+                onClick={() => { setView(v); if (screen !== 'manual') goTo('manual'); }}>
+                <span className="nav-icon-wrap">
+                  <NavIcon view={v} />
+                  {dotTone && <span className={`dot nav-dot ${dotTone}`} aria-hidden />}
+                </span>
+                <span>{t(v === 'parameters' ? 'nav_parameters' : v === 'portfolio' ? 'nav_portfolio' : 'nav_results')}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       <Modal title={t('disclaimers_header')} open={showInfo} onClose={() => setShowInfo(false)} closeLabel={t('close')}>
         <Disclaimers />
@@ -320,6 +341,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
             className="btn danger"
             onClick={() => {
               dispatch({ type: 'resetAll' });
+              sustain.cancel();
               setBundle(null);
               setError(null);
               setConfirmReset(false);

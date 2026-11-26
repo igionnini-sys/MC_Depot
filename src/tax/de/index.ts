@@ -3,10 +3,13 @@ import type { SimulationParams } from '../../engine/types';
 import { taxLimitFactor } from '../common/limits';
 import deParams from '../params/de.json';
 import type { TaxSession } from '../types';
-import { AltersvorsorgedepotContainer, splitAnnualContribution } from './altersvorsorgedepot';
+import { AltersvorsorgedepotContainer, AVD_DEFAULT_ANNUITY_MONTHLY_PER_10K, splitAnnualContribution } from './altersvorsorgedepot';
 import { GermanBrokerageContainer, type PortfolioTaxProfile } from './brokerage';
 
-export { AltersvorsorgedepotContainer, splitAnnualContribution, type AvdContainerOptions, type ContributionSplitResult } from './altersvorsorgedepot';
+export {
+  AltersvorsorgedepotContainer, AVD_DEFAULT_ANNUITY_MONTHLY_PER_10K, avdErtragsanteil, splitAnnualContribution,
+  type AvdContainerOptions, type ContributionSplitResult,
+} from './altersvorsorgedepot';
 export {
   abgeltungsteuerCombinedRate, basiszinsForYear, computePortfolioTaxProfile, computeVorabpauschale,
   GermanBrokerageContainer, sparerPauschbetragForYear,
@@ -64,10 +67,22 @@ export class GermanyTaxSession implements TaxSession {
     const base = Math.max(0, this.params.otherRetirementIncome ?? 0);
     return this.params.useRealWithdrawal ? base * (1 + this.params.inflation / 100) ** index : base;
   }
+  get hasLifetimeIncome(): boolean { return this.avd.hasLifetimeAnnuity; }
+
   private payPension(age: number, year: number, otherIncome: number, factor: number): WithdrawalResult {
     if (age < this.payoutAge) return EMPTY;
-    this.avd.preparePayout(age, year, this.payoutEndAge, (this.params.deLumpSumPercent ?? 0) / 100);
-    return this.avd.withdrawGross(this.avd.scheduledGross, otherIncome, factor);
+    this.avd.preparePayout(age, year, this.payoutEndAge, (this.params.deLumpSumPercent ?? 0) / 100,
+      this.params.dePayoutMode ?? 'plan', this.params.deAnnuityMonthlyPer10k ?? AVD_DEFAULT_ANNUITY_MONTHLY_PER_10K);
+    const capital = this.avd.withdrawGross(this.avd.scheduledGross, otherIncome, factor);
+    const annuity = this.avd.payAnnuity(otherIncome, factor);
+    if (annuity.grossWithdrawal <= 0) return capital;
+    return {
+      grossWithdrawal: capital.grossWithdrawal + annuity.grossWithdrawal,
+      netWithdrawal: capital.netWithdrawal + annuity.netWithdrawal,
+      capitalGains: capital.capitalGains + annuity.capitalGains,
+      taxesOwed: capital.taxesOwed + annuity.taxesOwed,
+      costBasisSold: capital.costBasisSold + annuity.costBasisSold,
+    };
   }
 
   onAccumulationYear(annualReturn: number, contribution: number, yearIndex: number, assetReturns?: readonly number[]): void {

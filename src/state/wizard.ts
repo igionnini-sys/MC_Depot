@@ -1,6 +1,6 @@
 /** Guided mode: answers to the step-by-step questionnaire and how they map onto the app state. */
 import { getProfileData } from '../config';
-import type { CountryCode, FilingStatus } from '../tax/types';
+import type { CountryCode, DePayoutMode, FilingStatus } from '../tax/types';
 import type { AppState } from './store';
 
 /** Risk profiles offered by the guided mode, from least to most risky. */
@@ -19,6 +19,10 @@ export interface WizardAnswers {
   filingStatus: FilingStatus;
   childrenCount: number;
   marginalTaxRate: number;
+  /** Italy: pay into a supplementary pension fund up to the deductible limit. */
+  itPensionFund: boolean;
+  /** Germany: AVD payout as an invested plan or a lifelong annuity. */
+  dePayoutMode: DePayoutMode;
   risk: WizardRiskProfile;
   /** Switch to the next more conservative profile in retirement. */
   derisk: boolean;
@@ -58,6 +62,8 @@ export function answersFromState(s: AppState): WizardAnswers {
     filingStatus: p.filingStatus ?? 'single',
     childrenCount: p.childrenCount ?? 0,
     marginalTaxRate: p.accumulationMarginalTaxRate ?? 35,
+    itPensionFund: !(p.contributionSplitMode === 'manual' && (p.manualAvdContribution ?? 0) === 0),
+    dePayoutMode: p.dePayoutMode ?? 'plan',
     risk,
     derisk: risk === 'Protective' ? true : retProfile !== risk,
   };
@@ -87,8 +93,19 @@ export function applyWizardAnswers(s: AppState, a: WizardAnswers): AppState {
     taxCountry: country,
   };
   if (country === 'de' || country === 'nl') params.filingStatus = a.filingStatus;
-  if (country === 'de') params.childrenCount = round(a.childrenCount);
+  if (country === 'de') {
+    params.childrenCount = round(a.childrenCount);
+    params.dePayoutMode = a.dePayoutMode;
+  }
   if (country === 'de' || country === 'it') params.accumulationMarginalTaxRate = a.marginalTaxRate;
+  if (country === 'it') {
+    if (!a.itPensionFund) {
+      params.contributionSplitMode = 'manual';
+      params.manualAvdContribution = 0;
+    } else if (params.contributionSplitMode === 'manual' && (params.manualAvdContribution ?? 0) === 0) {
+      params.contributionSplitMode = 'auto';
+    }
+  }
 
   const retProfile = retirementProfileFor(a.risk, a.derisk);
   const same = retProfile === a.risk;
@@ -99,6 +116,5 @@ export function applyWizardAnswers(s: AppState, a: WizardAnswers): AppState {
     useSamePortfolio: same,
     selectedProfile: { accumulation: a.risk, retirement: retProfile },
     assets: { accumulation: acc, retirement: same ? acc.map((x) => ({ ...x })) : getProfileData(retProfile) },
-    onboarded: true,
   };
 }

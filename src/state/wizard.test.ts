@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getProfileData } from '../config';
-import { initialState, isAllocationValid, migrateState, reducer } from './store';
+import { initialState, isAllocationValid, reducer } from './store';
 import { answersFromState, applyWizardAnswers, retirementProfileFor, validateAnswers, type WizardAnswers } from './wizard';
 
 const base: WizardAnswers = {
@@ -14,6 +14,8 @@ const base: WizardAnswers = {
   filingStatus: 'single',
   childrenCount: 0,
   marginalTaxRate: 33,
+  itPensionFund: true,
+  dePayoutMode: 'plan',
   risk: 'Moderate',
   derisk: true,
 };
@@ -32,7 +34,6 @@ describe('guided mode', () => {
       taxCountry: 'it',
       accumulationMarginalTaxRate: 33,
     });
-    expect(s.onboarded).toBe(true);
   });
 
   it('loads a more conservative retirement portfolio when reducing risk', () => {
@@ -56,6 +57,8 @@ describe('guided mode', () => {
     const start = initialState();
     const de = applyWizardAnswers(start, { ...base, country: 'de', filingStatus: 'couple', childrenCount: 2, marginalTaxRate: 38 });
     expect(de.params).toMatchObject({ filingStatus: 'couple', childrenCount: 2, accumulationMarginalTaxRate: 38 });
+    expect(applyWizardAnswers(start, { ...base, country: 'de', dePayoutMode: 'annuity' }).params.dePayoutMode).toBe('annuity');
+    expect(applyWizardAnswers(start, { ...base, country: 'it', dePayoutMode: 'annuity' }).params.dePayoutMode).toBe('plan');
     const nl = applyWizardAnswers(start, { ...base, country: 'nl', filingStatus: 'couple', childrenCount: 3, marginalTaxRate: 50 });
     expect(nl.params.filingStatus).toBe('couple');
     expect(nl.params.childrenCount).toBe(start.params.childrenCount);
@@ -75,10 +78,17 @@ describe('guided mode', () => {
     expect(validateAnswers({ ...base, retirementAge: 35, planUntilAge: 90 })).toBeNull();
   });
 
-  it('shows the mode picker only to new users and keeps the choice after a reset', () => {
-    expect(initialState().onboarded).toBe(false);
-    expect(migrateState({ params: initialState().params }).onboarded).toBe(true);
-    const done = reducer(initialState(), { type: 'onboarded' });
-    expect(reducer(done, { type: 'resetAll' }).onboarded).toBe(true);
+  it('turns the Italian pension fund off and on again', () => {
+    const off = applyWizardAnswers(initialState(), { ...base, itPensionFund: false });
+    expect(off.params).toMatchObject({ contributionSplitMode: 'manual', manualAvdContribution: 0 });
+    expect(answersFromState(off).itPensionFund).toBe(false);
+    const on = applyWizardAnswers(off, base);
+    expect(on.params.contributionSplitMode).toBe('auto');
+    expect(answersFromState(on).itPensionFund).toBe(true);
+  });
+
+  it('applies the answers through the reducer action', () => {
+    const start = initialState();
+    expect(reducer(start, { type: 'applyWizard', answers: base })).toEqual(applyWizardAnswers(start, base));
   });
 });

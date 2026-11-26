@@ -5,7 +5,7 @@ import type { SimulationParams } from '../engine/types';
 import { useI18n, type TranslationKey } from '../i18n';
 import type { Action, AppState } from '../state/store';
 import { TAX_REGIMES } from '../tax/registry';
-import type { ContributionSplitMode, CountryCode, FilingStatus, KirchensteuerRate } from '../tax/types';
+import type { ContributionSplitMode, CountryCode, DePayoutMode, FilingStatus, KirchensteuerRate } from '../tax/types';
 import { CorrelationDialog } from './CorrelationDialog';
 import { Alert, Card, Collapsible, NumberField, Select, Switch } from './ui';
 
@@ -28,6 +28,10 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
   const lastRealW = p.withdrawal * (1 + infl) ** (p.yearsToRetirement + Math.max(0, p.yearsRetired - 1));
   const nomAtRet = p.withdrawal / (1 + infl) ** p.yearsToRetirement;
   const nomAtEnd = p.withdrawal / (1 + infl) ** (p.yearsToRetirement + p.yearsRetired);
+
+  // Rentenfaktor (RF): monthly lifelong annuity in EUR per EUR 10,000 converted (RF30 = 30 EUR).
+  const rentenfaktor = p.deAnnuityMonthlyPer10k ?? 30;
+  const rentenfaktorOptions = Array.from(new Set([...Array.from({ length: 21 }, (_, i) => 20 + i), rentenfaktor])).sort((a, b) => a - b);
 
   const manualRequested = p.manualAvdContribution ?? 1800;
   const manualPension = Math.min(manualRequested, p.annualContribution);
@@ -158,11 +162,17 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
               <NumberField full label={t('it_pension_deductible_share')} help={t('it_pension_deductible_share_help')}
                 value={p.itPensionDeductibleShare ?? 100} min={0} max={100} step={1}
                 onChange={set('itPensionDeductibleShare')} />
-              <Switch label={t('it_pension_eligible')} help={t('it_pension_eligible_help')}
-                checked={!!p.itPensionEligibleAtRetirement} onChange={set('itPensionEligibleAtRetirement')} />
-              {p.itPensionEligibleAtRetirement && <NumberField full label={t('it_pension_payout_years')} help={t('it_pension_payout_years_help')}
+              <NumberField full label={t('it_pension_access_age')} help={t('it_pension_access_age_help')}
+                value={p.itPensionAccessAge ?? 67} min={50} max={80} step={1}
+                onChange={(v) => set('itPensionAccessAge')(Math.round(v))} />
+              <NumberField full label={t('it_pension_payout_years')} help={t('it_pension_payout_years_help')}
                 value={p.itPensionPayoutYears ?? 20} min={5} max={100} step={1}
-                onChange={(v) => set('itPensionPayoutYears')(Math.round(v))} />}
+                onChange={(v) => set('itPensionPayoutYears')(Math.round(v))} />
+              {p.contributionSplitMode !== 'manual' || (p.manualAvdContribution ?? 0) > 0 ? (
+                retAge < (p.itPensionAccessAge ?? 67) && (
+                  <div className="summary-strip full">{t('it_pension_gap_note', retAge, p.itPensionAccessAge ?? 67)}</div>
+                )
+              ) : null}
             </>}
             {p.taxCountry === 'de' && (
               <>
@@ -181,12 +191,37 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
                   <NumberField full label={t('de_statutory_pension_age')} value={p.deStatutoryPensionAge} min={18} max={65} step={1}
                     onChange={(value) => set('deStatutoryPensionAge')(Math.round(value))} />
                 )}
-                <NumberField label={t('de_payout_start')} value={p.dePayoutStartAge ?? 65}
+                <NumberField full label={t('de_payout_start')} value={p.dePayoutStartAge ?? 65}
                   min={p.deStatutoryPensionAge ?? 65} max={70} step={1} onChange={(v) => set('dePayoutStartAge')(Math.round(v))} />
-                <NumberField label={t('de_payout_end')} help={t('de_payout_end_help')} value={p.dePayoutEndAge ?? 85}
-                  min={85} max={120} step={1} onChange={(v) => set('dePayoutEndAge')(Math.round(v))} />
-                <NumberField full label={t('de_lump_sum')} value={p.deLumpSumPercent ?? 0}
+                <NumberField full label={t('de_lump_sum')} help={t('de_lump_sum_help')} value={p.deLumpSumPercent ?? 0}
                   min={0} max={30} step={1} onChange={set('deLumpSumPercent')} />
+                <Select<DePayoutMode>
+                  full
+                  label={t('de_payout_mode')}
+                  help={t('de_payout_mode_help')}
+                  value={p.dePayoutMode ?? 'plan'}
+                  options={[
+                    { value: 'plan', label: t('de_payout_mode_plan') },
+                    { value: 'annuity', label: t('de_payout_mode_annuity') },
+                  ]}
+                  onChange={set('dePayoutMode')}
+                />
+                {(p.dePayoutMode ?? 'plan') === 'plan' ? (
+                  <NumberField full label={t('de_payout_end')} help={t('de_payout_end_help')} value={p.dePayoutEndAge ?? 85}
+                    min={85} max={120} step={1} onChange={(v) => set('dePayoutEndAge')(Math.round(v))} />
+                ) : (
+                  <>
+                    <Select<number>
+                      full
+                      label={t('de_annuity_factor')}
+                      help={t('de_annuity_factor_help')}
+                      value={rentenfaktor}
+                      options={rentenfaktorOptions.map((rf) => ({ value: rf, label: `RF${num(rf, rf % 1 ? 1 : 0)}` }))}
+                      onChange={set('deAnnuityMonthlyPer10k')}
+                    />
+                    <div className="summary-strip full">{t('de_annuity_note')}</div>
+                  </>
+                )}
               </>
             )}
             {country === 'de' && <NumberField

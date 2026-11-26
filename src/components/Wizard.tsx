@@ -12,6 +12,7 @@ import {
   type WizardAnswers,
   type WizardRiskProfile,
 } from '../state/wizard';
+import { italianPensionAccessAge } from '../tax/it';
 import type { CountryCode, FilingStatus } from '../tax/types';
 import { Alert, NumberField } from './ui';
 
@@ -54,11 +55,15 @@ const MARGINAL_OPTIONS: Partial<Record<CountryCode, { rate: number; label: Trans
 
 export function Wizard({
   state,
-  onCancel,
+  onHome,
+  onExit,
   onFinish,
 }: {
   state: AppState;
-  onCancel: () => void;
+  /** Back from the first question. */
+  onHome: () => void;
+  /** Leave the Wizard for the manual mode without applying the answers. */
+  onExit: () => void;
   onFinish: (answers: WizardAnswers, runNow: boolean) => void;
 }) {
   const { t, eur, num, assetName, profileName } = useI18n();
@@ -95,7 +100,7 @@ export function Wizard({
     setStep(list[Math.min(list.length - 1, list.indexOf(step) + 1)]);
   };
   const goBack = () => {
-    if (index === 0) return onCancel();
+    if (index === 0) return onHome();
     setStep(steps[index - 1]);
   };
   const choose = (patch: Partial<WizardAnswers>) => {
@@ -116,6 +121,7 @@ export function Wizard({
       .map((x) => `${num(x.allocation, 0)}% ${assetName(x.name)}`)
       .join(' · ');
   const retProfile = retirementProfileFor(answers.risk, answers.derisk);
+  const itAccessAge = italianPensionAccessAge(state.params);
   const error = isSummary ? validateAnswers(answers) : null;
 
   const question = (title: string, lead?: ReactNode) => (
@@ -242,8 +248,37 @@ export function Wizard({
           )}
           {c === 'de' && (
             <div className="wizard-group">
+              <h3>{t('wizard_de_payout_title')}</h3>
+              <ChoiceList label={t('wizard_de_payout_title')} compact>
+                <Choice selected={answers.dePayoutMode === 'plan'} onSelect={() => update({ dePayoutMode: 'plan' })}
+                  title={t('wizard_de_plan')} description={t('wizard_de_plan_desc')} />
+                <Choice selected={answers.dePayoutMode === 'annuity'} onSelect={() => update({ dePayoutMode: 'annuity' })}
+                  title={t('wizard_de_annuity')} description={t('wizard_de_annuity_desc')} />
+              </ChoiceList>
+            </div>
+          )}
+          {c === 'de' && (
+            <div className="wizard-group">
               <NumberField label={t('children_count')} help={t('children_count_help')} value={answers.childrenCount}
                 min={0} max={15} step={1} onChange={(v) => update({ childrenCount: Math.round(v) })} />
+            </div>
+          )}
+          {c === 'it' && (
+            <div className="wizard-group">
+              <h3>{t('wizard_it_fund_title')}</h3>
+              <ChoiceList label={t('wizard_it_fund_title')} compact>
+                <Choice selected={answers.itPensionFund} onSelect={() => update({ itPensionFund: true })}
+                  title={t('wizard_it_fund_yes')} description={t('wizard_it_fund_yes_desc')} />
+                <Choice selected={!answers.itPensionFund} onSelect={() => update({ itPensionFund: false })}
+                  title={t('wizard_it_fund_no')} description={t('wizard_it_fund_no_desc')} />
+              </ChoiceList>
+              {answers.itPensionFund && (
+                <p className="muted small">
+                  {answers.retirementAge < itAccessAge
+                    ? t('wizard_it_fund_gap', answers.retirementAge, itAccessAge)
+                    : t('wizard_it_fund_access', itAccessAge)}
+                </p>
+              )}
             </div>
           )}
           {rates && (
@@ -299,6 +334,8 @@ export function Wizard({
       if (c === 'de' || c === 'nl') personal.push(t(answers.filingStatus === 'single' ? 'filing_status_single' : c === 'nl' ? 'nl_filing_status_couple' : 'filing_status_couple'));
       if (c === 'de') personal.push(t('wizard_children', answers.childrenCount));
       if (c === 'de' || c === 'it') personal.push(t('wizard_marginal_rate', num(answers.marginalTaxRate, answers.marginalTaxRate % 1 ? 1 : 0)));
+      if (c === 'de') personal.push(t(answers.dePayoutMode === 'annuity' ? 'wizard_de_annuity' : 'wizard_de_plan'));
+      if (c === 'it') personal.push(answers.itPensionFund ? t('wizard_it_fund_sum_yes', itAccessAge) : t('wizard_it_fund_sum_no'));
       const rows: [StepId, string, ReactNode][] = [
         ['age', t('wizard_label_age'), years(answers.currentAge)],
         ['retirement', t('wizard_label_retirement'), yearsToRet > 0 ? t('wizard_sum_retirement', answers.retirementAge, yearsToRet) : t('wizard_sum_retired')],
@@ -343,7 +380,7 @@ export function Wizard({
       <div className="wizard-head">
         <div className="wizard-progress-row">
           <span className="muted small">{isSummary ? t('wizard_summary_label') : t('wizard_step_of', index + 1, steps.length - 1)}</span>
-          <button type="button" className="btn ghost sm" onClick={onCancel}>{t('wizard_exit')}</button>
+          <button type="button" className="btn ghost sm" onClick={onExit}>{t('wizard_exit')}</button>
         </div>
         <div className="progress" role="progressbar" aria-label={t('wizard_title')} aria-valuemin={0} aria-valuemax={steps.length - 1} aria-valuenow={index}>
           <span style={{ width: `${(index / (steps.length - 1)) * 100}%` }} />
@@ -361,7 +398,7 @@ export function Wizard({
 
         <div className="wizard-nav">
           <button type="button" className="btn ghost" onClick={goBack}>
-            {index === 0 ? t('cancel') : t('wizard_back')}
+            {t('wizard_back')}
           </button>
           {isSummary ? (
             <div className="btn-row">
@@ -402,27 +439,51 @@ function Choice({ title, description, meta, selected, onSelect }: { title: strin
   );
 }
 
-/** First-launch screen: choose between the guided questionnaire and the full parameter panel. */
-export function ModePicker({ onGuided, onAdvanced }: { onGuided: () => void; onAdvanced: () => void }) {
+export function WizardIcon({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M15 9h.01M17.8 6.2 19 5M12.2 6.2 11 5M3 21l9-9" />
+    </svg>
+  );
+}
+
+function ManualIcon({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
+      <circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" />
+    </svg>
+  );
+}
+
+/** Start screen shown at every launch: the Wizard is the main path, manual mode the alternative. */
+export function HomeScreen({ onWizard, onManual }: { onWizard: () => void; onManual: () => void }) {
   const { t } = useI18n();
   return (
-    <div className="wizard">
-      <div className="wizard-card card">
-        <div className="wizard-question">
-          <h2>{t('mode_welcome_title')}</h2>
+    <div className="home">
+      <div className="home-inner">
+        <div className="home-hero">
+          <img src="icons/icon.svg" alt="" width="64" height="64" />
+          <h1>{t('mode_welcome_title')}</h1>
           <p className="muted">{t('mode_welcome_lead')}</p>
         </div>
-        <div className="choice-list">
-          <button type="button" className="choice mode-choice" onClick={onGuided}>
-            <span className="choice-title">{t('mode_guided')}</span>
-            <span className="choice-desc">{t('mode_guided_desc')}</span>
-          </button>
-          <button type="button" className="choice mode-choice" onClick={onAdvanced}>
-            <span className="choice-title">{t('mode_advanced')}</span>
-            <span className="choice-desc">{t('mode_advanced_desc')}</span>
-          </button>
-        </div>
-        <p className="muted small">{t('mode_switch_note')}</p>
+        <button type="button" className="mode-card primary" onClick={onWizard}>
+          <span className="mode-icon"><WizardIcon size={26} /></span>
+          <span className="mode-text">
+            <span className="mode-title">{t('mode_wizard')} <span className="mode-badge">{t('mode_wizard_badge')}</span></span>
+            <span className="mode-desc">{t('mode_wizard_desc')}</span>
+          </span>
+          <span className="mode-arrow" aria-hidden>›</span>
+        </button>
+        <button type="button" className="mode-card" onClick={onManual}>
+          <span className="mode-icon"><ManualIcon size={24} /></span>
+          <span className="mode-text">
+            <span className="mode-title">{t('mode_manual')}</span>
+            <span className="mode-desc">{t('mode_manual_desc')}</span>
+          </span>
+          <span className="mode-arrow" aria-hidden>›</span>
+        </button>
+        <p className="muted small home-note">{t('mode_switch_note')}</p>
       </div>
     </div>
   );

@@ -31,6 +31,31 @@ describe('country-specific tax profile', () => {
     expect(hasLabel(html, t('children_count'))).toBe(true);
     expect(hasLabel(html, t('manual_avd_contribution'))).toBe(true);
     expect(hasLabel(html, t('it_manual_pension_contribution'))).toBe(false);
+    // Payout plan by default: end age shown, annuity factor hidden.
+    expect(hasLabel(html, t('de_payout_mode'))).toBe(true);
+    expect(hasLabel(html, t('de_payout_end'))).toBe(true);
+    expect(hasLabel(html, t('de_annuity_factor'))).toBe(false);
+  });
+
+  it('shows the annuity factor instead of the end age for a German lifelong annuity', () => {
+    const state = initialState();
+    state.params.taxCountry = 'de';
+    state.params.dePayoutMode = 'annuity';
+    const html = renderToStaticMarkup(<I18nProvider lang="it"><ParametersPanel state={state} dispatch={() => {}} /></I18nProvider>);
+    expect(hasLabel(html, t('de_annuity_factor'))).toBe(true);
+    expect(hasLabel(html, t('de_payout_end'))).toBe(false);
+    // Factors shown in the usual RF notation, default RF30 selected.
+    expect(html).toContain('>RF26<');
+    expect(html).toMatch(/<option value="30" selected="">RF30<\/option>/);
+  });
+
+  it('keeps a saved non-standard Rentenfaktor selectable', () => {
+    const state = initialState();
+    state.params.taxCountry = 'de';
+    state.params.dePayoutMode = 'annuity';
+    state.params.deAnnuityMonthlyPer10k = 27.5;
+    const html = renderToStaticMarkup(<I18nProvider lang="it"><ParametersPanel state={state} dispatch={() => {}} /></I18nProvider>);
+    expect(html).toMatch(/<option value="27.5" selected="">RF27,5<\/option>/);
   });
 
   it('shows Italian pension settings without German personal fields', () => {

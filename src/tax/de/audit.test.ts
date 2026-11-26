@@ -3,7 +3,7 @@ import { runSimulation } from '../../engine/simulation';
 import type { Asset, SimulationParams } from '../../engine/types';
 import { DEFAULT_PARAMS } from '../../state/store';
 import { computeGermanBasicIncomeTax, computeGermanIncomeTax, germanSolidaritySurcharge, grossUpGermanIncomeTax } from '../common/progressive';
-import { AltersvorsorgedepotContainer } from './altersvorsorgedepot';
+import { AltersvorsorgedepotContainer, avdErtragsanteil } from './altersvorsorgedepot';
 import { basiszinsForYear, computePortfolioTaxProfile, GermanBrokerageContainer, type PortfolioTaxProfile } from './brokerage';
 import { computeAvdSubsidyAndGuenstigerpruefung } from './guenstigerpruefung';
 import { GermanyTaxSession } from './index';
@@ -247,11 +247,11 @@ describe('German audit regressions against statutory examples (review 2026-11-25
     plan.addContribution(1800);
     plan.applyReturn(100000 / 2340 - 1);
     plan.preparePayout(65, 2027, 85, .3);
-    expect(plan.scheduledGross).toBeCloseTo(32800); // 30000 once + .8 * 70000 / 20
+    expect(plan.scheduledGross).toBeCloseTo(33500); // 30000 once + 70000 / 20 (full installment, above the 80% floor)
     plan.withdrawGross(plan.scheduledGross);
     plan.startNewTaxYear(2028, 66);
     plan.preparePayout(66, 2028, 85, .3);
-    expect(plan.scheduledGross).toBeCloseTo(2800);
+    expect(plan.scheduledGross).toBeCloseTo(3500); // installment fixed until the 3-year recalculation
   });
 
   it('reinvests compulsory pension payments in excess of requested spending', () => {
@@ -260,8 +260,9 @@ describe('German audit regressions against statutory examples (review 2026-11-25
     s.applyRetirementReturn(0, 0);
     const w = s.withdraw(0);
     expect(w.netWithdrawal).toBe(0);
-    expect(s.avd.totalWithdrawals).toBeCloseTo(93.6); // .8 * 2340 / 20
-    expect(s.brokerage.portfolioValue).toBeCloseTo(93.6);
+    // 2,340 EUR over 20 years is under 10 EUR a month: small pension, paid at once and reinvested.
+    expect(s.avd.totalWithdrawals).toBeCloseTo(2340);
+    expect(s.brokerage.portfolioValue).toBeCloseTo(2340);
     expect(s.totalContributions).toBe(1800);
     expect(s.portfolioValue).toBeCloseTo(2340);
     expect(s.totalWithdrawals).toBe(0); // Internal pension-to-depot transfers are not spending.
@@ -339,5 +340,93 @@ describe('German audit regressions against statutory examples (review 2026-11-25
 
   it('rejects unsupported historical years instead of silently applying a later tariff', () => {
     expect(() => simulate({ startYear: 2024 })).toThrow('from 2025');
+  });
+});
+
+describe('AVD decumulation modes (Auszahlungsplan / Leibrente)', () => {
+  const funded = () => {
+    const avd = new AltersvorsorgedepotContainer();
+    avd.startNewTaxYear(2040, 50);
+    // Direct test setup: 100,000 EUR of fully subsidized capital.
+    (avd as unknown as { fundedValue: number }).fundedValue = 100000;
+    return avd;
+  };
+
+  it('never schedules a plan installment below 80% of capital / remaining years', () => {
+    const avd = funded();
+    avd.preparePayout(65, 2055, 85);
+    expect(avd.scheduledGross).toBeCloseTo(100000 / 20);
+    expect(avd.scheduledGross).toBeGreaterThanOrEqual(0.8 * 100000 / 20);
+  });
+
+  it('converts the capital into a fixed lifelong annuity after the optional 30% lump sum', () => {
+    const avd = funded();
+    avd.preparePayout(67, 2057, 85, 0.3, 'annuity', 30);
+    // Only the lump sum stays in the depot; the rest went to the insurer.
+    expect(avd.scheduledGross).toBeCloseTo(30000);
+    expect(avd.hasLifetimeAnnuity).toBe(true);
+    expect(avd.annualAnnuity).toBeCloseTo(70000 * 30 / 10000 * 12); // 2,520 EUR a year
+    avd.withdrawGross(avd.scheduledGross);
+    expect(avd.portfolioValue).toBeCloseTo(0);
+    // The annuity keeps paying the same nominal amount every year, well beyond age 85.
+    for (const age of [68, 90, 100]) {
+      avd.startNewTaxYear(2057 + age - 67, age);
+      avd.preparePayout(age, 2057 + age - 67, 85, 0.3, 'annuity', 30);
+      expect(avd.scheduledGross).toBe(0);
+      expect(avd.payAnnuity().grossWithdrawal).toBeCloseTo(2520);
+    }
+  });
+
+  it('taxes an annuity from unsubsidized capital only on its Ertragsanteil', () => {
+    expect(avdErtragsanteil(65)).toBe(0.18);
+    expect(avdErtragsanteil(67)).toBe(0.17);
+    expect(avdErtragsanteil(70)).toBe(0.15);
+    const avd = new AltersvorsorgedepotContainer();
+    avd.startNewTaxYear(2040, 50);
+    (avd as unknown as { unfundedValue: number; unfundedBasis: number }).unfundedValue = 400000;
+    (avd as unknown as { unfundedValue: number; unfundedBasis: number }).unfundedBasis = 300000;
+    avd.preparePayout(67, 2057, 85, 0, 'annuity', 30);
+    avd.payAnnuity(0, 1);
+    // 14,400 EUR a year, of which only 17% is taxable income.
+    expect(avd.taxablePayoutThisYear).toBeCloseTo(14400 * 0.17);
+  });
+
+  it('pays a small pension as a single amount', () => {
+    const avd = new AltersvorsorgedepotContainer();
+    avd.startNewTaxYear(2040, 50);
+    (avd as unknown as { fundedValue: number }).fundedValue = 10000;
+    avd.preparePayout(65, 2055, 85, 0, 'annuity', 30); // 30 EUR a month < threshold
+    expect(avd.hasLifetimeAnnuity).toBe(false);
+    expect(avd.scheduledGross).toBeCloseTo(10000);
+  });
+
+  it('keeps an annuitant funded in the simulation after the depot is empty', () => {
+    const asset: Asset = { name: 'Stocks', allocation: 100, ter: 0, return: 0, volatility: 0, min_return: 0, max_return: 0 };
+    const base = { ...DEFAULT_PARAMS, taxCountry: 'de' as const, nSimulations: 1, currentAge: 40, startYear: 2027,
+      yearsToRetirement: 27, yearsRetired: 40, annualContribution: 6840, inflation: 0, useRealWithdrawal: false,
+      withdrawal: 6000, otherRetirementIncome: 0, dePayoutEndAge: 85 };
+    const run = (mode: 'plan' | 'annuity') => runSimulation({
+      params: { ...base, dePayoutMode: mode, deAnnuityMonthlyPer10k: 30 },
+      accumulationAssets: [asset], retirementAssets: [asset], correlation: null, seed: 1,
+    });
+    // The plan's capital runs out over a 40-year retirement (to 107); the annuity pays until the end.
+    expect(run('plan').shortfallYears[0]).toBeGreaterThan(0);
+    expect(run('annuity').shortfallYears[0]).toBe(0);
+    expect(run('annuity').final[0]).toBeGreaterThanOrEqual(0);
+  });
+
+  it('leaves no AVD capital at the end of the plan once it is converted into an annuity', () => {
+    const stocks: Asset = { name: 'Stocks', allocation: 100, ter: 0.2, return: 7, volatility: 18, min_return: -60, max_return: 80 };
+    for (const deLumpSumPercent of [0, 30]) {
+      const r = runSimulation({
+        params: { ...DEFAULT_PARAMS, taxCountry: 'de', nSimulations: 300, currentAge: 40, startYear: 2027,
+          yearsToRetirement: 27, yearsRetired: 28, annualContribution: 6840, withdrawal: 3000,
+          dePayoutMode: 'annuity', deLumpSumPercent },
+        accumulationAssets: [stocks], retirementAssets: [stocks], correlation: null, seed: 7,
+      });
+      // The converted capital belongs to the insurer and the lump sum is paid out: exactly zero, not stray cents.
+      expect(r.taxAnalysis?.containers?.pensionFinalMean).toBe(0);
+      expect(r.taxAnalysis?.containers?.brokerageFinalMedian).toBeGreaterThan(0);
+    }
   });
 });

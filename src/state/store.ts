@@ -16,8 +16,6 @@ export interface AppState {
   selectedProfile: Record<Phase, string>;
   assets: Record<Phase, Asset[]>;
   correlation: { enabled: boolean; scenario: ScenarioKey };
-  /** False until the user has picked guided or advanced mode on first launch. */
-  onboarded: boolean;
 }
 
 export const DEFAULT_PARAMS: SimulationParams = {
@@ -46,13 +44,15 @@ export const DEFAULT_PARAMS: SimulationParams = {
   itPriorPensionYears: 0,
   itPensionGovernmentShare: 0,
   itPensionDeductibleShare: 100,
-  itPensionEligibleAtRetirement: false,
+  itPensionAccessAge: 67,
   itPensionPayoutYears: 20,
   deSubsidyEligible: true,
   deChildEligibilityYears: [],
   dePayoutStartAge: 65,
   dePayoutEndAge: 85,
   deLumpSumPercent: 0,
+  dePayoutMode: 'plan',
+  deAnnuityMonthlyPer10k: 30,
 };
 
 export type Action =
@@ -68,7 +68,6 @@ export type Action =
   | { type: 'normalizeAllocations'; phase: Phase }
   | { type: 'correlation'; enabled?: boolean; scenario?: ScenarioKey }
   | { type: 'applyWizard'; answers: WizardAnswers }
-  | { type: 'onboarded' }
   | { type: 'resetAll' };
 
 export const STORAGE_KEY = 'finret.state.v2';
@@ -85,7 +84,6 @@ export function initialState(): AppState {
     selectedProfile: { accumulation: DEFAULT_ACCUMULATION_PROFILE, retirement: DEFAULT_RETIREMENT_PROFILE },
     assets: { accumulation: acc, retirement: acc.map((a) => ({ ...a })) },
     correlation: { enabled: true, scenario: 'normal_times' },
-    onboarded: false,
   };
 }
 
@@ -106,8 +104,6 @@ export function migrateState(saved: Partial<AppState> | null | undefined, base: 
       retirement: saved.assets.retirement?.length ? migrateAssetDefaults(saved.assets.retirement) : base.assets.retirement,
     } : base.assets,
     correlation: { ...base.correlation, ...saved.correlation },
-    // States saved before the guided mode existed belong to users who already know the app.
-    onboarded: saved.onboarded ?? true,
   };
 }
 
@@ -197,10 +193,8 @@ export function reducer(s: AppState, a: Action): AppState {
       };
     case 'applyWizard':
       return applyWizardAnswers(s, a.answers);
-    case 'onboarded':
-      return { ...s, onboarded: true };
     case 'resetAll':
-      return { ...initialState(), lang: s.lang, theme: s.theme, onboarded: s.onboarded };
+      return { ...initialState(), lang: s.lang, theme: s.theme };
   }
 }
 

@@ -1,8 +1,9 @@
 /** Simulation results (port of results_display.py). */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import type { SustainableState } from '../state/useSustainable';
 import type { ScenarioKey } from '../config';
 import {
-  cagr, conditionalVaR, mean, percentileStats, probabilityBelow, valueAtRisk, type PercentileStats,
+  cagr, conditionalVaR, percentile, percentileStats, probabilityBelow, valueAtRisk, type PercentileStats,
 } from '../engine/stats';
 import type { SimulationParams, SimulationResults } from '../engine/types';
 import { useI18n } from '../i18n';
@@ -26,9 +27,13 @@ export function successTone(rate: number): Tone {
   return 'danger';
 }
 
-export interface PhaseRisk { key: 'acc_nominal' | 'acc_real' | 'final'; var5: number; cvar5: number; mean: number }
+export interface PhaseRisk { key: 'acc_nominal' | 'acc_real' | 'final'; var5: number; cvar5: number; median: number }
 
-export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
+export function ResultsView({ bundle, sustainable, onUseWithdrawal }: {
+  bundle: ResultsBundle;
+  sustainable?: SustainableState;
+  onUseWithdrawal?: (annual: number) => void;
+}) {
   const { results: r, params: p } = bundle;
   const { t } = useI18n();
 
@@ -37,38 +42,36 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
     const factor = (1 + inflation) ** (p.yearsToRetirement + p.yearsRetired);
     const finalReal = r.final.map((v) => v / factor);
     let successes = 0;
-    let failedCount = 0;
-    let shortfallSum = 0;
+    const shortfalls: number[] = [];
     for (let i = 0; i < r.success.length; i++) {
       successes += r.success[i];
       const sf = r.shortfallYears[i] ?? 0;
-      if (sf > 0) {
-        failedCount += 1;
-        shortfallSum += sf;
-      }
+      if (sf > 0) shortfalls.push(sf);
     }
+    const stats = {
+      accumulation: percentileStats(r.accumulation),
+      accumulationNominal: percentileStats(r.accumulationNominal),
+      final: percentileStats(r.final),
+      finalReal: percentileStats(finalReal),
+    };
     const phases: PhaseRisk[] = [
-      { key: 'acc_nominal', var5: valueAtRisk(r.accumulationNominal), cvar5: conditionalVaR(r.accumulationNominal), mean: mean(r.accumulationNominal) },
-      { key: 'acc_real', var5: valueAtRisk(r.accumulation), cvar5: conditionalVaR(r.accumulation), mean: mean(r.accumulation) },
-      { key: 'final', var5: valueAtRisk(r.final), cvar5: conditionalVaR(r.final), mean: mean(r.final) },
+      { key: 'acc_nominal', var5: valueAtRisk(r.accumulationNominal), cvar5: conditionalVaR(r.accumulationNominal), median: stats.accumulationNominal.median },
+      { key: 'acc_real', var5: valueAtRisk(r.accumulation), cvar5: conditionalVaR(r.accumulation), median: stats.accumulation.median },
+      { key: 'final', var5: valueAtRisk(r.final), cvar5: conditionalVaR(r.final), median: stats.final.median },
     ];
     return {
       finalReal,
       successRate: (successes / r.final.length) * 100,
-      failedCount,
-      avgShortfallWhenFailed: failedCount > 0 ? shortfallSum / failedCount : 0,
-      stats: {
-        accumulation: percentileStats(r.accumulation),
-        accumulationNominal: percentileStats(r.accumulationNominal),
-        final: percentileStats(r.final),
-        finalReal: percentileStats(finalReal),
-      },
-      avgNetWithdrawal: mean(r.realWithdrawal),
+      failedCount: shortfalls.length,
+      // Medians, not means: a few extreme scenarios would otherwise distort these figures.
+      medianShortfallWhenFailed: shortfalls.length > 0 ? percentile(shortfalls, 50) : 0,
+      stats,
+      medianNetWithdrawal: percentile(r.realWithdrawal, 50),
       phases,
     };
   }, [r, p]);
 
-  const { stats, successRate, failedCount, avgShortfallWhenFailed } = derived;
+  const { stats, successRate, failedCount, medianShortfallWhenFailed } = derived;
   const [trajMode, setTrajMode] = useState<'real' | 'nominal'>(p.useRealWithdrawal ? 'real' : 'nominal');
 
   return (
@@ -78,12 +81,15 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
         bundle={bundle}
         successRate={successRate}
         failedCount={failedCount}
-        avgShortfallWhenFailed={avgShortfallWhenFailed}
+        medianShortfallWhenFailed={medianShortfallWhenFailed}
         medianAcc={stats.accumulationNominal.median}
         medianAccReal={stats.accumulation.median}
         medianFinal={stats.final.median}
         medianFinalReal={stats.finalReal.median}
       />
+      {sustainable && sustainable.kind !== 'idle' && p.yearsRetired > 0 && (
+        <SustainableWithdrawalCard params={p} state={sustainable} onUse={onUseWithdrawal} />
+      )}
       {r.trajectory.p50.length > 1 && (
         <Card
           title={t('trajectory_title')}
@@ -103,7 +109,7 @@ export function ResultsView({ bundle }: { bundle: ResultsBundle }) {
           <TrajectoryFanChart results={r} params={p} mode={trajMode} />
         </Card>
       )}
-      <WithdrawalAnalysis params={p} avgNet={derived.avgNetWithdrawal} failedCount={failedCount} avgShortfallWhenFailed={avgShortfallWhenFailed} />
+      <WithdrawalAnalysis params={p} medianNet={derived.medianNetWithdrawal} failedCount={failedCount} medianShortfallWhenFailed={medianShortfallWhenFailed} />
       <TaxAnalysis bundle={bundle} />
       <DetailedStatistics bundle={bundle} stats={stats} successRate={successRate} />
 
@@ -126,7 +132,7 @@ function KeyMetrics({
   bundle,
   successRate,
   failedCount,
-  avgShortfallWhenFailed,
+  medianShortfallWhenFailed,
   medianAcc,
   medianAccReal,
   medianFinal,
@@ -135,7 +141,7 @@ function KeyMetrics({
   bundle: ResultsBundle;
   successRate: number;
   failedCount: number;
-  avgShortfallWhenFailed: number;
+  medianShortfallWhenFailed: number;
   medianAcc: number;
   medianAccReal: number;
   medianFinal: number;
@@ -154,7 +160,7 @@ function KeyMetrics({
         <Stat
           label={t('success_rate')}
           value={`${num(successRate, 1)}%`}
-          sub={failedCount > 0 ? t('shortfall_sub', num(avgShortfallWhenFailed, 1)) : t('no_shortfall_sub')}
+          sub={failedCount > 0 ? t('shortfall_sub', num(medianShortfallWhenFailed, 0)) : t('no_shortfall_sub')}
           tone={tone}
         />
       </StatGrid>
@@ -174,27 +180,100 @@ function KeyMetrics({
   );
 }
 
-function WithdrawalAnalysis({ params: p, avgNet, failedCount, avgShortfallWhenFailed }: { params: SimulationParams; avgNet: number; failedCount: number; avgShortfallWhenFailed: number }) {
+/** Monthly amount rounded down to 10 EUR, so the shown figure never exceeds what was found sustainable. */
+const sustainableMonthly = (annual: number) => Math.floor(annual / 12 / 10) * 10;
+
+function SustainableWithdrawalCard({ params: p, state, onUse }: {
+  params: SimulationParams;
+  state: SustainableState;
+  onUse?: (annual: number) => void;
+}) {
+  const { t, eur, num } = useI18n();
+  const endAge = (p.currentAge ?? 30) + p.yearsToRetirement + p.yearsRetired;
+  const basis = t(p.useRealWithdrawal ? 'sustainable_basis_real' : 'sustainable_basis_nominal');
+  const tax = t((p.taxCountry ?? 'simplified') === 'simplified' ? 'sustainable_tax_gross' : 'sustainable_tax_net');
+  const target = p.withdrawal / 12;
+
+  let body: ReactNode;
+  if (state.kind === 'running') {
+    body = (
+      <div className="run-box">
+        <div className="progress" role="progressbar" aria-label={t('sustainable_computing')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(state.progress * 100)}>
+          <span style={{ width: `${state.progress * 100}%` }} />
+        </div>
+        <span className="muted small">{t('sustainable_computing')}</span>
+      </div>
+    );
+  } else if (state.kind === 'error') {
+    body = <Alert tone="danger">{t('simulation_error', state.message)}</Alert>;
+  } else if (state.kind === 'done') {
+    const { values, scenarios } = state.result;
+    const reached = values.find((v) => target <= sustainableMonthly(v.annual) + 0.5);
+    body = (
+      <>
+        <StatGrid>
+          {values.map((v) => {
+            const monthly = sustainableMonthly(v.annual);
+            return (
+              <Stat
+                key={v.percentile}
+                label={t('sustainable_percentile', v.percentile)}
+                help={t('sustainable_percentile_help', 100 - v.percentile, v.percentile)}
+                value={t('per_month_value', eur(monthly))}
+                tone={v.percentile <= 5 ? 'success' : v.percentile <= 10 ? 'info' : 'warning'}
+                sub={(
+                  <>
+                    {t('sustainable_sub', 100 - v.percentile)}
+                    {onUse && monthly > 0 && (
+                      <button type="button" className="link-btn" onClick={() => onUse(monthly * 12)}>
+                        {t('sustainable_use')}
+                      </button>
+                    )}
+                  </>
+                )}
+              />
+            );
+          })}
+        </StatGrid>
+        <Alert tone={reached ? (reached.percentile <= 10 ? 'success' : 'warning') : 'danger'}>
+          {reached
+            ? t('sustainable_target_ok', eur(target), 100 - reached.percentile)
+            : t('sustainable_target_over', eur(target))}
+        </Alert>
+        <p className="muted small">{t('sustainable_note', num(scenarios, 0))}</p>
+      </>
+    );
+  }
+
+  return (
+    <Card title={t('sustainable_title')}>
+      <p className="muted small">{t('sustainable_intro', basis, tax, endAge)}</p>
+      {body}
+    </Card>
+  );
+}
+
+function WithdrawalAnalysis({ params: p, medianNet, failedCount, medianShortfallWhenFailed }: { params: SimulationParams; medianNet: number; failedCount: number; medianShortfallWhenFailed: number }) {
   const { t, eur, num } = useI18n();
   const i = p.inflation / 100;
   const years = Array.from(new Set([0, 5, 10, 15, 20, Math.min(25, Math.trunc(p.yearsRetired))])).filter((y) => y < p.yearsRetired);
-  const sfTone: Tone = failedCount === 0 ? 'success' : avgShortfallWhenFailed <= 3 ? 'warning' : 'danger';
+  const sfTone: Tone = failedCount === 0 ? 'success' : medianShortfallWhenFailed <= 3 ? 'warning' : 'danger';
   return (
     <Card title={t('withdrawal_analysis')}>
       <StatGrid>
-        <Stat label={t('avg_effective_withdrawal')} help={t('avg_effective_withdrawal_help')} value={eur(avgNet)} />
+        <Stat label={t('avg_effective_withdrawal')} help={t('avg_effective_withdrawal_help')} value={eur(medianNet)} />
         {p.useRealWithdrawal && (
           <Stat
             label={t('withdrawal_effectiveness')}
             help={t('withdrawal_effectiveness_help')}
-            value={`${num(p.withdrawal > 0 ? (avgNet / p.withdrawal) * 100 : 0, 1)}%`}
+            value={`${num(p.withdrawal > 0 ? (medianNet / p.withdrawal) * 100 : 0, 1)}%`}
           />
         )}
         {p.yearsRetired > 0 && (
           <Stat
             label={t('avg_shortfall_years')}
             help={t('avg_shortfall_years_help')}
-            value={failedCount > 0 ? t('years_unit', num(avgShortfallWhenFailed, 1)) : '0'}
+            value={failedCount > 0 ? t('years_unit', num(medianShortfallWhenFailed, 0)) : '0'}
             tone={sfTone}
           />
         )}
@@ -250,19 +329,17 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
         <Stat
           label={t('avg_effective_tax_rate')}
           help={t('avg_effective_tax_rate_help')}
-          value={`${num(ta.effectiveTaxRate.mean, 2)}%`}
-          sub={t('median_sub', `${num(ta.effectiveTaxRate.median, 2)}%`)}
+          value={`${num(ta.effectiveTaxRate.median, 2)}%`}
         />
         <Stat
           label={t('avg_total_taxes')}
-          value={eur(ta.totalTaxes.mean)}
-          sub={t('median_sub', eur(ta.totalTaxes.median))}
+          value={eur(ta.totalTaxes.median)}
         />
         {isDe && ta.containers && (
           <Stat
             label={t('avg_state_subsidies')}
             help={t('avg_state_subsidies_help')}
-            value={eur(ta.containers.stateSubsidiesMean)}
+            value={eur(ta.containers.stateSubsidiesMedian)}
             tone="success"
           />
         )}
@@ -270,7 +347,7 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
           <Stat
             label={t('avg_extra_tax_refunds')}
             help={t('avg_extra_tax_refunds_help')}
-            value={eur(ta.containers.extraTaxRefundsMean)}
+            value={eur(ta.containers.extraTaxRefundsMedian)}
             tone="info"
           />
         )}
@@ -283,21 +360,18 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
               t('container_col'),
               t('container_avg_taxes'),
               t('container_median_final'),
-              t('container_mean_final'),
             ]}
-            numeric={[false, true, true, true]}
+            numeric={[false, true, true]}
             rows={[
               [
                 isIt ? t('container_pension_it') : t('container_avd'),
-                eur(ta.containers.pensionTaxesMean),
+                eur(ta.containers.pensionTaxesMedian),
                 eur(ta.containers.pensionFinalMedian),
-                eur(ta.containers.pensionFinalMean),
               ],
               [
                 t('container_brokerage'),
-                eur(ta.containers.brokerageTaxesMean),
+                eur(ta.containers.brokerageTaxesMedian),
                 eur(ta.containers.brokerageFinalMedian),
-                eur(ta.containers.brokerageFinalMean),
               ],
             ]}
           />
@@ -343,11 +417,16 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
   );
 }
 
-function PhaseTable({ s, years, deposited }: { s: PercentileStats; years: number; deposited: number }) {
+/** Percentile table; the CAGR column only makes sense before withdrawals start, so it is optional. */
+function PhaseTable({ s, cagrBase }: { s: PercentileStats; cagrBase?: { years: number; deposited: number } }) {
   const { t, eur, num } = useI18n();
   const rows: [string, number][] = [
-    ['10%', s.p10], ['25%', s.p25], ['50%', s.median], [t('average'), s.mean], ['75%', s.p75], ['90%', s.p90],
+    ['10%', s.p10], ['25%', s.p25], [`50% · ${t('median')}`, s.median], ['75%', s.p75], ['90%', s.p90],
   ];
+  if (!cagrBase) {
+    return <DataTable columns={[t('percentile'), t('value_euro')]} numeric={[false, true]} rows={rows.map(([label, v]) => [label, eur(v)])} />;
+  }
+  const { years, deposited } = cagrBase;
   return (
     <DataTable
       columns={[t('percentile'), t('value_euro'), t('cagr_percent')]}
@@ -365,10 +444,9 @@ function DetailedStatistics({ bundle, stats, successRate }: {
   const { t, num } = useI18n();
   const p = bundle.params;
   const dep = bundle.totalDeposited;
-  const totalYears = p.yearsToRetirement + p.yearsRetired;
   const inflImpact = stats.accumulationNominal.median > 0 ? (stats.accumulation.median / stats.accumulationNominal.median) * 100 : 0;
   const accCagr = cagr(stats.accumulation.median, dep, p.yearsToRetirement);
-  const totCagr = cagr(stats.final.median, dep, totalYears);
+  const accBase = { years: p.yearsToRetirement, deposited: dep };
   const s = num(successRate, 1);
 
   return (
@@ -380,10 +458,10 @@ function DetailedStatistics({ bundle, stats, successRate }: {
               <>
                 <h3>{t('acc_nominal_title')}</h3>
                 <p className="muted small">{t('acc_nominal_note')}</p>
-                <PhaseTable s={stats.accumulationNominal} years={p.yearsToRetirement} deposited={dep} />
+                <PhaseTable s={stats.accumulationNominal} cagrBase={accBase} />
                 <h3>{t('acc_real_title')}</h3>
                 <p className="muted small">{t('acc_real_note')}</p>
-                <PhaseTable s={stats.accumulation} years={p.yearsToRetirement} deposited={dep} />
+                <PhaseTable s={stats.accumulation} cagrBase={accBase} />
                 <Alert tone="info">{t('nominal_vs_real_explained')}</Alert>
                 <StatGrid>
                   <Stat label={t('inflation_impact_accumulation')} help={t('inflation_impact_accumulation_help')} value={`${num(100 - inflImpact, 1)}%`} />
@@ -394,14 +472,15 @@ function DetailedStatistics({ bundle, stats, successRate }: {
           {
             id: 'final', label: t('final_values'), content: () => (
               <>
-                <PhaseTable s={stats.final} years={totalYears} deposited={dep} />
+                <p className="muted small">{t('final_values_note')}</p>
+                <PhaseTable s={stats.final} />
                 {(() => {
                   const tone = successTone(successRate);
                   const key = tone === 'danger' ? 'low_success' : tone === 'warning' ? 'moderate_success' : 'good_success';
                   return <Alert tone={tone}>{t(key, s)}</Alert>;
                 })()}
                 <h3>{t('final_real_title')}</h3>
-                <PhaseTable s={stats.finalReal} years={totalYears} deposited={dep} />
+                <PhaseTable s={stats.finalReal} />
               </>
             ),
           },
@@ -410,8 +489,7 @@ function DetailedStatistics({ bundle, stats, successRate }: {
               <>
                 <StatGrid>
                   <Stat label={t('acc_cagr')} help={t('acc_cagr_help')} value={`${num(accCagr, 2)}%`} />
-                  <Stat label={t('total_cagr')} help={t('total_cagr_help')} value={`${num(totCagr, 2)}%`} />
-                  <Stat label={t('multiplier')} help={t('multiplier_help')} value={`${num(dep > 0 ? stats.final.median / dep : 0, 1)}x`} />
+                  <Stat label={t('multiplier')} help={t('multiplier_help')} value={`${num(dep > 0 ? stats.accumulationNominal.median / dep : 0, 1)}x`} />
                 </StatGrid>
                 {accCagr > 7 ? <Alert tone="success">{t('growth_excellent')}</Alert>
                   : accCagr > 5 ? <Alert tone="info">{t('growth_good')}</Alert>
@@ -434,8 +512,8 @@ function RiskAnalysis({ bundle, phases }: { bundle: ResultsBundle; phases: Phase
 
   const level =
     acc.var5 <= 0 ? { tone: 'danger' as Tone, title: t('high_risk'), msg: t('significant_probability_lose_all') }
-      : acc.var5 < acc.mean * 0.3 ? { tone: 'warning' as Tone, title: t('moderate_high_risk'), msg: t('worst_scenarios_very_negative') }
-        : acc.var5 < acc.mean * 0.7 ? { tone: 'info' as Tone, title: t('moderate_risk'), msg: t('manageable_risk_monitor') }
+      : acc.var5 < acc.median * 0.3 ? { tone: 'warning' as Tone, title: t('moderate_high_risk'), msg: t('worst_scenarios_very_negative') }
+        : acc.var5 < acc.median * 0.7 ? { tone: 'info' as Tone, title: t('moderate_risk'), msg: t('manageable_risk_monitor') }
           : { tone: 'success' as Tone, title: t('low_risk'), msg: t('worst_scenarios_contained') };
 
   const thresholds = [0.1, 0.2, 0.3, 0.5];
@@ -457,18 +535,18 @@ function RiskAnalysis({ bundle, phases }: { bundle: ResultsBundle; phases: Phase
       <StatGrid>
         <Stat label="VaR 5%" help={t('var_help')} value={eur(acc.var5)} />
         <Stat label="CVaR 5%" help={t('cvar_help')} value={eur(acc.cvar5)} />
-        <Stat label={t('mean')} help={t('mean_help')} value={eur(acc.mean)} />
-        <Stat label={t('risk_gap')} help={t('risk_gap_help')} value={eur(acc.cvar5 < acc.mean ? acc.mean - acc.cvar5 : 0)} />
+        <Stat label={t('median')} help={t('median_help')} value={eur(acc.median)} />
+        <Stat label={t('risk_gap')} help={t('risk_gap_help')} value={eur(acc.cvar5 < acc.median ? acc.median - acc.cvar5 : 0)} />
       </StatGrid>
       <Alert tone={level.tone} title={`${level.title}:`}>{level.msg}</Alert>
 
       <h3>{t('var_cvar_table_by_phase')}</h3>
       <DataTable
-        columns={[t('phase'), t('mean'), 'VaR 5%', 'CVaR 5%', t('risk_percent')]}
+        columns={[t('phase'), t('median'), 'VaR 5%', 'CVaR 5%', t('risk_percent')]}
         numeric={[false, true, true, true, true]}
         rows={phases.map((ph) => [
-          phaseName(ph.key), eur(ph.mean), eur(ph.var5), eur(ph.cvar5),
-          ph.mean > 0 ? `${num((1 - ph.var5 / ph.mean) * 100, 1)}%` : 'N/A',
+          phaseName(ph.key), eur(ph.median), eur(ph.var5), eur(ph.cvar5),
+          ph.median > 0 ? `${num((1 - ph.var5 / ph.median) * 100, 1)}%` : 'N/A',
         ])}
       />
 
@@ -483,7 +561,7 @@ function RiskAnalysis({ bundle, phases }: { bundle: ResultsBundle; phases: Phase
       <h3>{t('loss_probability_analysis')}</h3>
       <StatGrid>
         <Stat label={t('total_loss_probability')} help={t('prob_less_deposited')} value={`${num(probabilityBelow(values, dep), 1)}%`} />
-        <Stat label={t('average_value_when_loss')} help={t('average_value_when_loss_help')} value={eur(lossValues.length ? mean(lossValues) : dep)} />
+        <Stat label={t('average_value_when_loss')} help={t('average_value_when_loss_help')} value={eur(lossValues.length ? percentile(lossValues, 50) : dep)} />
       </StatGrid>
       <DataTable
         columns={[t('loss_threshold'), t('threshold_value'), t('probability')]}

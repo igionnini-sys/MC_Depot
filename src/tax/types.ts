@@ -4,6 +4,8 @@ export type CountryCode = 'simplified' | 'de' | 'it' | 'nl';
 export type FilingStatus = 'single' | 'couple';
 export type KirchensteuerRate = 'none' | '8' | '9';
 export type ContributionSplitMode = 'auto' | 'manual';
+/** Germany AVD decumulation: invested payout plan (Auszahlungsplan) or lifelong annuity (Leibrente). */
+export type DePayoutMode = 'plan' | 'annuity';
 
 /** Multi-country and personal tax settings (Step 1). */
 export interface TaxSettings {
@@ -37,8 +39,11 @@ export interface TaxSettings {
   itPensionGovernmentShare: number;
   /** Share of the annual contribution within the deduction ceiling actually deducted (%). */
   itPensionDeductibleShare: number;
-  /** User confirms statutory pension and fund eligibility at the simulated retirement date. */
-  itPensionEligibleAtRetirement: boolean;
+  /**
+   * Age at which the statutory pension requirements are met and the fund starts paying
+   * (67 = old-age pension; lower with an early pension or RITA). Payouts never start before retirement.
+   */
+  itPensionAccessAge: number;
   /** Annual installments for the selected fractional payout scenario, at least five years. */
   itPensionPayoutYears: number;
   /** Eligibility is explicit; the simulator represents one AVD contract. */
@@ -51,6 +56,10 @@ export interface TaxSettings {
   deStatutoryPensionAge?: number;
   dePayoutEndAge: number;
   deLumpSumPercent: number;
+  /** AVD payout after the optional lump sum: invested payout plan or lifelong annuity from an insurer. */
+  dePayoutMode: DePayoutMode;
+  /** Rentenfaktor (RF): lifelong annuity in EUR per month for every EUR 10,000 converted (RF30 = 30). */
+  deAnnuityMonthlyPer10k: number;
 }
 
 /**
@@ -71,6 +80,8 @@ export interface TaxSession {
   readonly pensionTaxesPaid?: number;
   readonly stateSubsidiesReceived?: number;
   readonly extraTaxRefundsReceived?: number;
+  /** True while a lifelong annuity keeps paying even if the invested portfolio is empty. */
+  readonly hasLifetimeIncome?: boolean;
 
   addInitialAmount(amount: number): void;
   /**

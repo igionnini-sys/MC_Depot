@@ -59,7 +59,8 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
     });
     session.onAccumulationYear(0.05, 8000, 0);
     expect(session.pensionFund.portfolioValue).toBeCloseTo(5300, 2);
-    expect(session.brokerage.portfolioValue).toBeCloseTo(2700, 2);
+    // 2,700 € of savings above the deductible limit plus the reinvested IRPEF saving (5,300 € × 38%).
+    expect(session.brokerage.portfolioValue).toBeCloseTo(2700 + 5300 * 0.38, 2);
 
     const stocks: Asset = {
       name: 'Stocks',
@@ -134,24 +135,32 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
   });
 
   it('does not treat the fund as freely accessible before five years of participation', () => {
-    const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPensionEligibleAtRetirement: true });
+    const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', accumulationMarginalTaxRate: 0 });
     session.onAccumulationYear(0, 1000, 0);
     session.applyRetirementReturn(0);
     expect(session.withdraw(1000).netWithdrawal).toBe(0);
     expect(session.pensionFund.portfolioValue).toBe(1000);
   });
 
-  it('requires confirmed pension eligibility even with enough participation years', () => {
-    const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPriorPensionYears: 5, itPensionEligibleAtRetirement: false });
+  it('waits for the access age even with enough participation years', () => {
+    const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPriorPensionYears: 5,
+      currentAge: 60, yearsToRetirement: 1, itPensionAccessAge: 67, itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
     session.onAccumulationYear(0, 1000, 0);
-    session.applyRetirementReturn(0);
-    expect(session.withdraw(1000, 0).netWithdrawal).toBe(0);
+    // Retired at 61: ages 61–66 receive nothing from the fund.
+    for (let year = 0; year < 6; year++) {
+      session.applyRetirementReturn(0, year);
+      expect(session.withdraw(1000, year).netWithdrawal).toBe(0);
+    }
     expect(session.pensionFund.portfolioValue).toBe(1000);
+    // At 67 the first of five installments is paid.
+    session.applyRetirementReturn(0, 6);
+    expect(session.withdraw(1000, 6).netWithdrawal).toBeGreaterThan(0);
+    expect(session.pensionFund.portfolioValue).toBeCloseTo(800, 6);
   });
 
   it('pays only the scheduled installment and reinvests any surplus without counting a new external contribution', () => {
     const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPriorPensionYears: 5,
-      itPensionEligibleAtRetirement: true, itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
+      itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
     session.onAccumulationYear(0, 5000, 0);
     session.applyRetirementReturn(0);
     const first = session.withdraw(100, 0);
@@ -168,7 +177,7 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
 
   it('pays five annual installments and does not allow the 2026 payout before its introduction', () => {
     const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', startYear: 2025, yearsToRetirement: 0,
-      itPriorPensionYears: 5, itPensionEligibleAtRetirement: true, itPensionPayoutYears: 5 });
+      currentAge: 67, itPriorPensionYears: 5, itPensionPayoutYears: 5 });
     session.pensionFund.addContributionFast(5000, 0, 5300, 0);
     session.applyRetirementReturn(0);
     expect(session.withdraw(10000, 0).netWithdrawal).toBe(0);
@@ -181,7 +190,7 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
 
   it('reinvests an installment even when no spending is requested', () => {
     const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPriorPensionYears: 5,
-      itPensionEligibleAtRetirement: true, itPensionPayoutYears: 5 });
+      itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
     session.onAccumulationYear(0, 5000, 0);
     session.applyRetirementReturn(0);
     expect(session.withdraw(0, 0).netWithdrawal).toBe(0);
@@ -190,15 +199,34 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
     expect(session.totalContributions).toBe(5000);
   });
 
-  it('reflects pension eligibility and installment limits in full simulation success', () => {
+  it('reflects the access age and installment limits in full simulation success', () => {
     const asset: Asset = { name: 'Stocks', allocation: 100, ter: 0, return: 0, volatility: 0, min_return: 0, max_return: 0 };
-    const params = { ...DEFAULT_PARAMS, taxCountry: 'it' as const, nSimulations: 1, yearsToRetirement: 1,
+    const params = { ...DEFAULT_PARAMS, taxCountry: 'it' as const, nSimulations: 1, currentAge: 66, yearsToRetirement: 1,
       yearsRetired: 1, annualContribution: 5000, inflation: 0, withdrawal: 800, itPriorPensionYears: 5,
-      itPensionPayoutYears: 5, itPensionEligibleAtRetirement: false };
+      itPensionPayoutYears: 5, itPensionAccessAge: 70, accumulationMarginalTaxRate: 0 };
     const request = { params, accumulationAssets: [asset], retirementAssets: [asset], correlation: null, seed: 1 };
     expect(runSimulation(request).success[0]).toBe(0);
-    expect(runSimulation({ ...request, params: { ...params, itPensionEligibleAtRetirement: true } }).success[0]).toBe(1);
-    expect(runSimulation({ ...request, params: { ...params, withdrawal: 900, itPensionEligibleAtRetirement: true } }).success[0]).toBe(0);
+    expect(runSimulation({ ...request, params: { ...params, itPensionAccessAge: 67 } }).success[0]).toBe(1);
+    expect(runSimulation({ ...request, params: { ...params, withdrawal: 900, itPensionAccessAge: 67 } }).success[0]).toBe(0);
+  });
+
+  it('reinvests the IRPEF saved by the deduction in the brokerage account', () => {
+    const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', startYear: 2027, accumulationMarginalTaxRate: 33 });
+    session.onAccumulationYear(0, 5000, 0);
+    expect(session.pensionFund.portfolioValue).toBe(5000);
+    expect(session.brokerage.portfolioValue).toBeCloseTo(1650, 6);
+    expect(session.extraTaxRefundsReceived).toBeCloseTo(1650, 6);
+    // The refund is the saver's own money coming back, not a new external contribution.
+    expect(session.totalContributions).toBe(5000);
+  });
+
+  it('pays the fund by default at the statutory age, so savings in it are not locked', () => {
+    const asset: Asset = { name: 'Stocks', allocation: 100, ter: 0, return: 0, volatility: 0, min_return: 0, max_return: 0 };
+    const params = { ...DEFAULT_PARAMS, taxCountry: 'it' as const, nSimulations: 1, currentAge: 37, yearsToRetirement: 30,
+      yearsRetired: 20, annualContribution: 5000, initialAmount: 0, inflation: 0, withdrawal: 6000 };
+    const r = runSimulation({ params, accumulationAssets: [asset], retirementAssets: [asset], correlation: null, seed: 1 });
+    expect(r.success[0]).toBe(1);
+    expect(r.taxAnalysis.containers!.pensionFinalMedian).toBeCloseTo(0, 6);
   });
 });
 

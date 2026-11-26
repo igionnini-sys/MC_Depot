@@ -133,7 +133,8 @@ describe('Germany Altersvorsorgedepot 2027 — Step 3 acceptance tests', () => {
     session.applyRetirementReturn(0.05, 0);
     const w = session.withdraw(1000, 0);
     expect(w.netWithdrawal).toBeCloseTo(1000, 1);
-    expect(session.avd.totalWithdrawals).toBeCloseTo(7380 * 1.05 * .8 / 20, 2);
+    // 7,749 EUR over 20 years is about 32 EUR a month, below the small-pension threshold: paid at once.
+    expect(session.avd.totalWithdrawals).toBeCloseTo(7380 * 1.05, 2);
 
     // Full runSimulation populates container breakdown for ResultsView (Step 4)
     const stocks: Asset = {
