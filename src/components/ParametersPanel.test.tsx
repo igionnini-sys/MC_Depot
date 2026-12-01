@@ -62,9 +62,23 @@ describe('country-specific tax profile', () => {
     const html = renderCountry('it', true);
     expect(hasLabel(html, t('acc_marginal_tax_rate'))).toBe(true);
     expect(hasLabel(html, t('it_manual_pension_contribution'))).toBe(true);
+    expect(hasLabel(html, t('it_payout_mode'))).toBe(true);
+    expect(hasLabel(html, t('it_lump_sum'))).toBe(true);
+    // Default Italian mode is ISTAT fixed-duration annuity, so free fractional years input is hidden.
+    expect(hasLabel(html, t('it_pension_payout_years'))).toBe(false);
+    // Manual Italian contribution defaults to €5,300 rather than the German €1,800 AVD cap.
+    expect(html).toContain('value="5300"');
     expect(hasLabel(html, t('kirchensteuer'))).toBe(false);
     expect(hasLabel(html, t('children_count'))).toBe(false);
     expect(hasLabel(html, t('other_retirement_income'))).toBe(false);
+  });
+
+  it('shows free fractional duration years when Italian fractional payout mode is selected', () => {
+    const state = initialState();
+    state.params.taxCountry = 'it';
+    state.params.itPensionPayoutMode = 'fractional';
+    const html = renderToStaticMarkup(<I18nProvider lang="it"><ParametersPanel state={state} dispatch={() => {}} /></I18nProvider>);
+    expect(hasLabel(html, t('it_pension_payout_years'))).toBe(true);
   });
 
   it('shows the Dutch Box 3 allowance without pension contribution settings', () => {

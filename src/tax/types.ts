@@ -6,6 +6,8 @@ export type KirchensteuerRate = 'none' | '8' | '9';
 export type ContributionSplitMode = 'auto' | 'manual';
 /** Germany AVD decumulation: invested payout plan (Auszahlungsplan) or lifelong annuity (Leibrente). */
 export type DePayoutMode = 'plan' | 'annuity';
+/** Italy pension fund decumulation: ISTAT fixed-duration annuity (15%→9%) or free fractional payout ≥5y (20%→15%). */
+export type ItPayoutMode = 'defined' | 'fractional';
 
 /** Multi-country and personal tax settings (Step 1). */
 export interface TaxSettings {
@@ -44,8 +46,14 @@ export interface TaxSettings {
    * (67 = old-age pension; lower with an early pension or RITA). Payouts never start before retirement.
    */
   itPensionAccessAge: number;
-  /** Annual installments for the selected fractional payout scenario, at least five years. */
+  /** Supplementary pension payout mode: ISTAT fixed-duration annuity ('defined') or free fractional payout ('fractional'). */
+  itPensionPayoutMode: ItPayoutMode;
+  /** Annual installments for the fractional payout mode ('fractional'), at least five years. */
   itPensionPayoutYears: number;
+  /** One-off initial capital payout at pension start in % (0–60%, Art. 11 c. 7 D.Lgs. 252/2005 as amended by L. 199/2025). */
+  itLumpSumPercent: number;
+  /** Annual contribution allocated to the Italian pension fund in € when contributionSplitMode === 'manual'. */
+  itManualPensionContribution?: number;
   /** Eligibility is explicit; the simulator represents one AVD contract. */
   deSubsidyEligible: boolean;
   /** Remaining Kindergeld eligibility years, one integer per child. */

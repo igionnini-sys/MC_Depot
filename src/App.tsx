@@ -1,21 +1,24 @@
 /** App shell (port of STRM.py main()). */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CORRELATION_ASSETS, scenarioMatrix, type ScenarioKey } from './config';
+import { CORRELATION_ASSETS, deriskProfileFor, scenarioMatrix, type ScenarioKey } from './config';
 import { totalDeposited } from './engine/stats';
 import type { SimulationRequest, SimulationResults } from './engine/types';
 import { ChartThemeContext, chartTheme } from './components/Chart';
+import { buildComparisonCandidates, ComparisonPanel, type ComparisonBundle } from './components/ComparisonPanel';
 import { ParametersPanel } from './components/ParametersPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
 import { ResultsView, type ResultsBundle } from './components/ResultsView';
 import { HomeScreen, Wizard, WizardIcon } from './components/Wizard';
 import { Alert, Modal, Segmented } from './components/ui';
+import type { ComparisonResults } from './engine/comparison';
 import { I18nProvider, makeI18n, useI18n, type Lang, type TranslationKey } from './i18n';
 import { isAllocationValid, reducer, useAppState, type Action, type AppState, type Theme } from './state/store';
 import type { WizardAnswers } from './state/wizard';
+import { useComparison } from './state/useComparison';
 import { useSimulation } from './state/useSimulation';
 import { useSustainable } from './state/useSustainable';
 
-type View = 'parameters' | 'portfolio' | 'results';
+type View = 'parameters' | 'portfolio' | 'results' | 'compare';
 /** Home screen (choice of mode), the Wizard questionnaire, or the full manual interface. */
 type Screen = 'home' | 'wizard' | 'manual';
 
@@ -74,16 +77,31 @@ function inputSignature(state: AppState): string {
   });
 }
 
+function compareSignature(state: AppState, deriskPresets: boolean): string {
+  return JSON.stringify({
+    params: state.params,
+    correlation: state.correlation,
+    compareIds: state.compareIds,
+    deriskPresets,
+    current: state.compareIds.includes('current') ? state.assets : null,
+    saved: state.savedPortfolios.filter((s) => state.compareIds.includes(s.id)),
+  });
+}
+
 function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => void }) {
-  const { t, lang } = useI18n();
+  const { t, lang, profileName } = useI18n();
   const [view, setView] = useState<View>('parameters');
   const [bundle, setBundle] = useState<ResultsBundle | null>(null);
+  const [cmpBundle, setCmpBundle] = useState<ComparisonBundle | null>(null);
+  const [deriskPresets, setDeriskPresets] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [screen, setScreen] = useState<Screen>('home');
   const pendingMeta = useRef<{ signature: string; correlationScenario: ScenarioKey | null } | null>(null);
+  const pendingCmpMeta = useRef<{ signature: string; deriskPresets: boolean } | null>(null);
   const currentSignature = useMemo(() => inputSignature(state), [state.params, state.assets, state.correlation]);
+  const currentCmpSignature = useMemo(() => compareSignature(state, deriskPresets), [state, deriskPresets]);
 
   // The sustainable-withdrawal search starts once the main results are in, on the same inputs.
   const sustain = useSustainable();
@@ -105,6 +123,44 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
     startSustainable.current(req);
   }, []);
   const sim = useSimulation(onDone);
+
+  const onCmpDone = useCallback((results: ComparisonResults) => {
+    const meta = pendingCmpMeta.current;
+    setCmpBundle({
+      results,
+      signature: meta?.signature ?? '',
+      deriskPresets: meta?.deriskPresets ?? false,
+    });
+  }, []);
+  const cmp = useComparison(onCmpDone);
+
+  const runComparison = () => {
+    const { candidates } = buildComparisonCandidates(state, deriskPresets, {
+      current: t('compare_current_portfolio'),
+      profileName,
+    });
+    if (candidates.length < 2) return;
+    pendingCmpMeta.current = { signature: currentCmpSignature, deriskPresets };
+    cmp.run({
+      params: state.params,
+      candidates,
+      correlation: state.correlation.enabled
+        ? { enabled: true, assets: CORRELATION_ASSETS, matrix: scenarioMatrix(state.correlation.scenario) }
+        : null,
+    });
+  };
+
+  const applyComparedCandidate = (id: string) => {
+    if (id.startsWith('preset:')) {
+      const key = id.slice('preset:'.length);
+      const retKey = deriskPresets ? deriskProfileFor(key) : key;
+      dispatch({ type: 'applyPresetBoth', profile: key, retirementProfile: retKey });
+      setView('portfolio');
+    } else if (id.startsWith('saved:')) {
+      dispatch({ type: 'loadSavedPortfolio', id });
+      setView('portfolio');
+    }
+  };
 
   const run = (s: AppState = state) => {
     setError(null);
@@ -152,8 +208,9 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
   };
 
   const isStale = Boolean(bundle?.inputSignature && bundle.inputSignature !== currentSignature);
+  const isCmpStale = Boolean(cmpBundle?.signature && cmpBundle.signature !== currentCmpSignature);
   const portfolioValid = isAllocationValid(state.assets.accumulation) && isAllocationValid(state.assets.retirement);
-  const mainView: 'portfolio' | 'results' = view === 'results' ? 'results' : 'portfolio';
+  const mainView: 'portfolio' | 'results' | 'compare' = view === 'results' ? 'results' : view === 'compare' ? 'compare' : 'portfolio';
 
   const running = sim.status.kind === 'running';
   const progress = running && sim.status.kind === 'running' ? sim.status.done / Math.max(1, sim.status.total) : 0;
@@ -255,6 +312,17 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
               <span>{t('nav_results')}</span>
               {bundle && <span className={`dot ${isStale ? 'warn' : 'ok'}`} aria-hidden />}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mainView === 'compare'}
+              className={mainView === 'compare' ? 'on' : ''}
+              onClick={() => setView('compare')}
+            >
+              <NavIcon view="compare" />
+              <span>{t('nav_compare')}</span>
+              {cmpBundle && <span className={`dot ${isCmpStale ? 'warn' : 'ok'}`} aria-hidden />}
+            </button>
           </div>
 
           <div className="pane-portfolio">
@@ -290,6 +358,21 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
             )}
           </div>
 
+          <div className="pane-compare">
+            <ComparisonPanel
+              state={state}
+              dispatch={dispatch}
+              status={cmp.status}
+              bundle={cmpBundle}
+              isStale={isCmpStale}
+              deriskPresets={deriskPresets}
+              onDeriskPresetsChange={setDeriskPresets}
+              onRun={runComparison}
+              onCancel={cmp.cancel}
+              onApplyCandidate={applyComparedCandidate}
+            />
+          </div>
+
           <footer className="footer">
             <span>{t('footer')}</span>
             {' · '}
@@ -309,11 +392,12 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
             <span className="nav-icon-wrap"><WizardIcon size={22} /></span>
             <span>{t('wizard_open_short')}</span>
           </button>
-          {(['parameters', 'portfolio', 'results'] as View[]).map((v) => {
+          {(['parameters', 'portfolio', 'results', 'compare'] as View[]).map((v) => {
             const dotTone =
               v === 'portfolio' && !portfolioValid ? 'bad'
                 : v === 'results' && bundle ? (isStale ? 'warn' : 'ok')
-                  : null;
+                  : v === 'compare' && cmpBundle ? (isCmpStale ? 'warn' : 'ok')
+                    : null;
             return (
               <button key={v} type="button" aria-current={screen === 'manual' && view === v ? 'page' : undefined}
                 onClick={() => { setView(v); if (screen !== 'manual') goTo('manual'); }}>
@@ -321,7 +405,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
                   <NavIcon view={v} />
                   {dotTone && <span className={`dot nav-dot ${dotTone}`} aria-hidden />}
                 </span>
-                <span>{t(v === 'parameters' ? 'nav_parameters' : v === 'portfolio' ? 'nav_portfolio' : 'nav_results')}</span>
+                <span>{t(v === 'parameters' ? 'nav_parameters' : v === 'portfolio' ? 'nav_portfolio' : v === 'results' ? 'nav_results' : 'nav_compare')}</span>
               </button>
             );
           })}
@@ -342,7 +426,9 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
             onClick={() => {
               dispatch({ type: 'resetAll' });
               sustain.cancel();
+              cmp.cancel();
               setBundle(null);
+              setCmpBundle(null);
               setError(null);
               setConfirmReset(false);
             }}
@@ -384,6 +470,7 @@ function NavIcon({ view }: { view: View }) {
   const common = { width: 22, height: 22, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, 'aria-hidden': true };
   if (view === 'parameters') return <svg {...common}><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg>;
   if (view === 'portfolio') return <svg {...common}><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M15 3.5A9 9 0 0 1 20.5 9H15z" /></svg>;
+  if (view === 'compare') return <svg {...common}><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M12 2v20" /></svg>;
   return <svg {...common}><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>;
 }
 

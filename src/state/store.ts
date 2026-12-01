@@ -8,6 +8,16 @@ import { applyWizardAnswers, type WizardAnswers } from './wizard';
 export type Phase = 'accumulation' | 'retirement';
 export type Theme = 'system' | 'light' | 'dark';
 
+export interface SavedPortfolio {
+  id: string;
+  name: string;
+  useSamePortfolio: boolean;
+  assets: Record<Phase, Asset[]>;
+}
+
+export const MAX_COMPARE_ITEMS = 8;
+export const DEFAULT_COMPARE_IDS = ['current', 'preset:Conservative', 'preset:Moderate', 'preset:Aggressive'];
+
 export interface AppState {
   lang: Lang;
   theme: Theme;
@@ -16,6 +26,8 @@ export interface AppState {
   selectedProfile: Record<Phase, string>;
   assets: Record<Phase, Asset[]>;
   correlation: { enabled: boolean; scenario: ScenarioKey };
+  savedPortfolios: SavedPortfolio[];
+  compareIds: string[];
 }
 
 export const DEFAULT_PARAMS: SimulationParams = {
@@ -45,7 +57,9 @@ export const DEFAULT_PARAMS: SimulationParams = {
   itPensionGovernmentShare: 0,
   itPensionDeductibleShare: 100,
   itPensionAccessAge: 67,
+  itPensionPayoutMode: 'defined',
   itPensionPayoutYears: 20,
+  itLumpSumPercent: 0,
   deSubsidyEligible: true,
   deChildEligibilityYears: [],
   dePayoutStartAge: 65,
@@ -67,6 +81,11 @@ export type Action =
   | { type: 'balanceAllocations'; phase: Phase }
   | { type: 'normalizeAllocations'; phase: Phase }
   | { type: 'correlation'; enabled?: boolean; scenario?: ScenarioKey }
+  | { type: 'savePortfolio'; name: string }
+  | { type: 'deleteSavedPortfolio'; id: string }
+  | { type: 'loadSavedPortfolio'; id: string }
+  | { type: 'applyPresetBoth'; profile: string; retirementProfile?: string }
+  | { type: 'toggleCompare'; id: string }
   | { type: 'applyWizard'; answers: WizardAnswers }
   | { type: 'resetAll' };
 
@@ -84,6 +103,8 @@ export function initialState(): AppState {
     selectedProfile: { accumulation: DEFAULT_ACCUMULATION_PROFILE, retirement: DEFAULT_RETIREMENT_PROFILE },
     assets: { accumulation: acc, retirement: acc.map((a) => ({ ...a })) },
     correlation: { enabled: true, scenario: 'normal_times' },
+    savedPortfolios: [],
+    compareIds: [...DEFAULT_COMPARE_IDS],
   };
 }
 
@@ -94,6 +115,23 @@ export function migrateState(saved: Partial<AppState> | null | undefined, base: 
   if (saved.params?.taxLimitsInflationRate === undefined && typeof saved.params?.inflation === 'number') {
     mergedParams.taxLimitsInflationRate = saved.params.inflation;
   }
+  const savedPortfolios: SavedPortfolio[] = Array.isArray(saved.savedPortfolios)
+    ? saved.savedPortfolios
+        .filter((sp): sp is SavedPortfolio => Boolean(sp && typeof sp.id === 'string' && typeof sp.name === 'string' && sp.assets?.accumulation?.length))
+        .map((sp) => ({
+          id: sp.id,
+          name: sp.name,
+          useSamePortfolio: Boolean(sp.useSamePortfolio),
+          assets: {
+            accumulation: migrateAssetDefaults(sp.assets.accumulation),
+            retirement: sp.assets.retirement?.length ? migrateAssetDefaults(sp.assets.retirement) : migrateAssetDefaults(sp.assets.accumulation),
+          },
+        }))
+    : base.savedPortfolios;
+  const validSavedIds = new Set(savedPortfolios.map((sp) => sp.id));
+  const compareIds = Array.isArray(saved.compareIds)
+    ? saved.compareIds.filter((id) => typeof id === 'string' && (id === 'current' || id.startsWith('preset:') || validSavedIds.has(id))).slice(0, MAX_COMPARE_ITEMS)
+    : base.compareIds;
   return {
     ...base,
     ...saved,
@@ -104,6 +142,8 @@ export function migrateState(saved: Partial<AppState> | null | undefined, base: 
       retirement: saved.assets.retirement?.length ? migrateAssetDefaults(saved.assets.retirement) : base.assets.retirement,
     } : base.assets,
     correlation: { ...base.correlation, ...saved.correlation },
+    savedPortfolios,
+    compareIds: compareIds.length > 0 ? compareIds : base.compareIds,
   };
 }
 
@@ -191,6 +231,60 @@ export function reducer(s: AppState, a: Action): AppState {
         ...s,
         correlation: { enabled: a.enabled ?? s.correlation.enabled, scenario: a.scenario ?? s.correlation.scenario },
       };
+    case 'savePortfolio': {
+      const trimmed = a.name.trim();
+      if (!trimmed) return s;
+      const id = `saved:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const entry: SavedPortfolio = {
+        id,
+        name: trimmed,
+        useSamePortfolio: s.useSamePortfolio,
+        assets: { accumulation: copy(s.assets.accumulation), retirement: copy(s.assets.retirement) },
+      };
+      const nextIds = s.compareIds.includes(id)
+        ? s.compareIds
+        : s.compareIds.length < MAX_COMPARE_ITEMS
+          ? [...s.compareIds, id]
+          : [...s.compareIds.slice(0, MAX_COMPARE_ITEMS - 1), id];
+      return { ...s, savedPortfolios: [...s.savedPortfolios, entry], compareIds: nextIds };
+    }
+    case 'deleteSavedPortfolio':
+      return {
+        ...s,
+        savedPortfolios: s.savedPortfolios.filter((p) => p.id !== a.id),
+        compareIds: s.compareIds.filter((id) => id !== a.id),
+      };
+    case 'loadSavedPortfolio': {
+      const found = s.savedPortfolios.find((p) => p.id === a.id);
+      if (!found) return s;
+      return {
+        ...s,
+        useSamePortfolio: found.useSamePortfolio,
+        selectedProfile: { accumulation: 'UserDefined', retirement: 'UserDefined' },
+        assets: { accumulation: copy(found.assets.accumulation), retirement: copy(found.assets.retirement) },
+      };
+    }
+    case 'applyPresetBoth': {
+      const acc = getProfileData(a.profile);
+      if (!acc.length) return s;
+      const retKey = a.retirementProfile ?? a.profile;
+      const same = retKey === a.profile;
+      const ret = same ? copy(acc) : getProfileData(retKey);
+      return {
+        ...s,
+        useSamePortfolio: same,
+        selectedProfile: { accumulation: a.profile, retirement: retKey },
+        assets: { accumulation: acc, retirement: ret.length ? ret : copy(acc) },
+      };
+    }
+    case 'toggleCompare': {
+      const exists = s.compareIds.includes(a.id);
+      if (exists) {
+        return { ...s, compareIds: s.compareIds.filter((id) => id !== a.id) };
+      }
+      if (s.compareIds.length >= MAX_COMPARE_ITEMS) return s;
+      return { ...s, compareIds: [...s.compareIds, a.id] };
+    }
     case 'applyWizard':
       return applyWizardAnswers(s, a.answers);
     case 'resetAll':

@@ -1,11 +1,11 @@
 /** Guided mode: answers to the step-by-step questionnaire and how they map onto the app state. */
-import { getProfileData } from '../config';
-import type { CountryCode, DePayoutMode, FilingStatus } from '../tax/types';
+import { DERISK_PROFILE, getProfileData, PREDEFINED_PROFILES, type PredefinedProfile } from '../config';
+import type { CountryCode, DePayoutMode, FilingStatus, ItPayoutMode } from '../tax/types';
 import type { AppState } from './store';
 
-/** Risk profiles offered by the guided mode, from least to most risky. */
-export const WIZARD_RISK_PROFILES = ['Protective', 'Conservative', 'Moderate', 'Aggressive'] as const;
-export type WizardRiskProfile = (typeof WIZARD_RISK_PROFILES)[number];
+/** All predefined asset allocations offered by the guided mode. */
+export const WIZARD_RISK_PROFILES = PREDEFINED_PROFILES;
+export type WizardRiskProfile = PredefinedProfile;
 
 export interface WizardAnswers {
   currentAge: number;
@@ -21,6 +21,8 @@ export interface WizardAnswers {
   marginalTaxRate: number;
   /** Italy: pay into a supplementary pension fund up to the deductible limit. */
   itPensionFund: boolean;
+  /** Italy: pension fund payout as ISTAT fixed-duration annuity (15%→9%) or free fractional payout (20%→15%). */
+  itPayoutMode: ItPayoutMode;
   /** Germany: AVD payout as an invested plan or a lifelong annuity. */
   dePayoutMode: DePayoutMode;
   risk: WizardRiskProfile;
@@ -37,9 +39,7 @@ export const WIZARD_LIMITS = {
 
 /** Profile used in retirement when the user asks to reduce risk. */
 export function retirementProfileFor(risk: WizardRiskProfile, derisk: boolean): WizardRiskProfile {
-  if (!derisk) return risk;
-  const i = WIZARD_RISK_PROFILES.indexOf(risk);
-  return WIZARD_RISK_PROFILES[Math.max(0, i - 1)];
+  return derisk ? DERISK_PROFILE[risk] : risk;
 }
 
 const round = (v: number) => Math.round(v);
@@ -62,10 +62,11 @@ export function answersFromState(s: AppState): WizardAnswers {
     filingStatus: p.filingStatus ?? 'single',
     childrenCount: p.childrenCount ?? 0,
     marginalTaxRate: p.accumulationMarginalTaxRate ?? 35,
-    itPensionFund: !(p.contributionSplitMode === 'manual' && (p.manualAvdContribution ?? 0) === 0),
+    itPensionFund: !(p.contributionSplitMode === 'manual' && (p.itManualPensionContribution ?? p.manualAvdContribution ?? 0) === 0),
+    itPayoutMode: p.itPensionPayoutMode ?? 'defined',
     dePayoutMode: p.dePayoutMode ?? 'plan',
     risk,
-    derisk: risk === 'Protective' ? true : retProfile !== risk,
+    derisk: DERISK_PROFILE[risk] === risk ? true : retProfile !== risk,
   };
 }
 
@@ -99,11 +100,14 @@ export function applyWizardAnswers(s: AppState, a: WizardAnswers): AppState {
   }
   if (country === 'de' || country === 'it') params.accumulationMarginalTaxRate = a.marginalTaxRate;
   if (country === 'it') {
+    params.itPensionPayoutMode = a.itPayoutMode;
     if (!a.itPensionFund) {
       params.contributionSplitMode = 'manual';
       params.manualAvdContribution = 0;
-    } else if (params.contributionSplitMode === 'manual' && (params.manualAvdContribution ?? 0) === 0) {
+      params.itManualPensionContribution = 0;
+    } else if (params.contributionSplitMode === 'manual' && (params.itManualPensionContribution ?? params.manualAvdContribution ?? 0) === 0) {
       params.contributionSplitMode = 'auto';
+      params.itManualPensionContribution = undefined;
     }
   }
 

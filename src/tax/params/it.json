@@ -1,6 +1,6 @@
 {
   "country": "it",
-  "description": "Italian tax parameters: ordinary brokerage (26% capital gains + 0.20% annual stamp duty) and supplementary pension fund (D.Lgs. 252/2005).",
+  "description": "Italian tax parameters reviewed 2026-12-01: administered brokerage (26% / 12.5% + 0.20% annual stamp duty) and supplementary pension fund (D.Lgs. 252/2005 as amended by L. 199/2025).",
   "brokerage": {
     "capitalGainsTaxRate": {
       "value": 0.26,
@@ -14,35 +14,76 @@
     },
     "stampDutyRate": {
       "value": 0.002,
-      "source": "Art. 13, comma 2-ter, Tariffa Parte I, D.P.R. 642/1972 (imposta di bollo 0,20% annuo sui prodotti finanziari)",
+      "source": "Art. 13, comma 2-ter, Tariffa Parte I, D.P.R. 642/1972 (imposta di bollo 0,20% annuo sui prodotti finanziari e conti deposito)",
       "verified": true
+    },
+    "defaultWrapperByAsset": {
+      "Stocks": { "treatment": "fund", "source": "Ipotesi di categoria: ETF/OICR azionario armonizzato (redditi di capitale su plusvalenze, redditi diversi su minusvalenze)", "verified": false },
+      "Bond": { "treatment": "fund", "source": "Ipotesi di categoria: ETF/OICR obbligazionario con quota titoli pubblici white-list configurabile (0% predefinito)", "verified": false },
+      "REIT": { "treatment": "fund", "source": "Ipotesi di categoria: ETF/OICR azionario immobiliare quotato", "verified": false },
+      "Gold": { "treatment": "security", "source": "ETC su oro fisico (titolo di debito senza garanzia di capitale, Ris. AdE 72/E/2010; plusvalenze e minusvalenze come redditi diversi)", "verified": true },
+      "Commodities": { "treatment": "security", "source": "Ipotesi di categoria: ETC/ETN su materie prime (redditi diversi ex art. 67 TUIR, compensabili nello zainetto fiscale)", "verified": false },
+      "Cash": { "treatment": "cash", "source": "Conto deposito bancario (ritenuta 26% ex art. 26 D.P.R. 600/1973 e bollo 0,20%)", "verified": false }
     }
   },
   "pensionFund": {
     "deductibilityCap": {
       "before2026": 5164.57,
       "from2026": 5300,
-      "source": "Art. 8, comma 4, D.Lgs. 252/2005, come modificato dalla L. 199/2025, art. 1 comma 201",
+      "source": "Art. 8, comma 4, D.Lgs. 252/2005, come modificato dalla L. 30 dicembre 2025, n. 199, art. 1, comma 201",
       "verified": true
     },
     "taxRefund": {
       "reinvestInBrokerage": true,
-      "note": "Modello: il risparmio IRPEF della deduzione viene reinvestito nel conto titoli nello stesso anno (come il rimborso AVD tedesco)"
+      "note": "Modello: il risparmio IRPEF della deduzione viene reinvestito nel conto titoli nello stesso anno (come per i versamenti tramite sostituto d'imposta)"
     },
     "returnTax": {
       "ordinaryRate": 0.20,
       "governmentRate": 0.125,
-      "source": "Art. 17 D.Lgs. 252/2005; art. 1 comma 622 L. 190/2014",
+      "source": "Art. 17 D.Lgs. 252/2005; art. 1, comma 622, L. 190/2014",
+      "verified": true
+    },
+    "lumpSumMaxShare": {
+      "before2026": 0.50,
+      "from2026": 0.60,
+      "source": "Art. 11, comma 7, D.Lgs. 252/2005, come modificato dalla L. 199/2025 (quota massima in capitale innalzata dal 50% al 60%)",
       "verified": true
     },
     "payoutTax": {
-      "baseRate": 0.15,
-      "minRate": 0.09,
-      "reductionPerYearAfter15": 0.003,
-      "thresholdYears": 15,
-      "source": "Art. 11, comma 6, D.Lgs. 252/2005 (15% ridotta di 0,30% per ogni anno oltre il 15° fino al 9%)",
-      "verified": true
+      "standard": {
+        "baseRate": 0.15,
+        "minRate": 0.09,
+        "reductionPerYearAfter15": 0.003,
+        "thresholdYears": 15,
+        "source": "Art. 11, commi 4-ter e 6, D.Lgs. 252/2005 e L. 199/2025 (15% ridotta di 0,30% per ogni anno oltre il 15° fino al 9%: capitale, rendita vitalizia, rendita a durata definita, prelievi liberamente determinabili e RITA)",
+        "verified": true
+      },
+      "fractional": {
+        "baseRate": 0.20,
+        "minRate": 0.15,
+        "reductionPerYearAfter15": 0.0025,
+        "thresholdYears": 15,
+        "source": "Art. 11 D.Lgs. 252/2005 come modificato dalla L. 199/2025, art. 1, comma 201 (erogazione frazionata ≥ 5 anni: 20% ridotta di 0,25% per ogni anno oltre il 15° fino al 15%)",
+        "verified": true
+      }
+    },
+    "definedDurationYearsByAge": {
+      "note": "Speranza di vita residua unisex (Tavole di mortalità ISTAT popolazione residente 2024/2025) arrotondata per difetto all'anno intero (Delibera COVIP 25/06/2026). Le tavole future varieranno con gli aggiornamenti ISTAT.",
+      "verified": false,
+      "minAge": 50,
+      "years": [
+        34, 33, 32, 31, 30,
+        29, 29, 28, 27, 26,
+        25, 24, 23, 22, 22,
+        21, 20, 19, 18, 18,
+        17, 16, 15, 14, 14,
+        13, 12, 11, 10, 10,
+        9, 8, 8, 7, 7,
+        6, 5, 5, 4, 4,
+        4, 3, 3, 3, 2,
+        2, 2, 2, 1, 1,
+        1
+      ]
     }
   }
 }
-

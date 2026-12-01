@@ -4,8 +4,9 @@ import { SCENARIO_KEYS, type ScenarioKey } from '../config';
 import type { SimulationParams } from '../engine/types';
 import { useI18n, type TranslationKey } from '../i18n';
 import type { Action, AppState } from '../state/store';
+import { italianDefinedDurationYears, italianManualPensionContribution, italianPensionAccessAge } from '../tax/it';
 import { TAX_REGIMES } from '../tax/registry';
-import type { ContributionSplitMode, CountryCode, DePayoutMode, FilingStatus, KirchensteuerRate } from '../tax/types';
+import type { ContributionSplitMode, CountryCode, DePayoutMode, FilingStatus, ItPayoutMode, KirchensteuerRate } from '../tax/types';
 import { CorrelationDialog } from './CorrelationDialog';
 import { Alert, Card, Collapsible, NumberField, Select, Switch } from './ui';
 
@@ -33,10 +34,15 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
   const rentenfaktor = p.deAnnuityMonthlyPer10k ?? 30;
   const rentenfaktorOptions = Array.from(new Set([...Array.from({ length: 21 }, (_, i) => 20 + i), rentenfaktor])).sort((a, b) => a - b);
 
-  const manualRequested = p.manualAvdContribution ?? 1800;
+  const manualRequested = country === 'it'
+    ? italianManualPensionContribution(p, startYear)
+    : (p.manualAvdContribution ?? 1800);
   const manualPension = Math.min(manualRequested, p.annualContribution);
   const manualBrokerage = Math.max(0, p.annualContribution - manualPension);
   const manualCapped = manualRequested > p.annualContribution;
+  const itAccessAge = italianPensionAccessAge(p);
+  const itEffectiveStartAge = Math.max(retAge, itAccessAge);
+  const itDefinedYears = italianDefinedDurationYears(itEffectiveStartAge);
 
   return (
     <div className="stack">
@@ -163,14 +169,32 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
                 value={p.itPensionDeductibleShare ?? 100} min={0} max={100} step={1}
                 onChange={set('itPensionDeductibleShare')} />
               <NumberField full label={t('it_pension_access_age')} help={t('it_pension_access_age_help')}
-                value={p.itPensionAccessAge ?? 67} min={50} max={80} step={1}
+                value={itAccessAge} min={50} max={80} step={1}
                 onChange={(v) => set('itPensionAccessAge')(Math.round(v))} />
-              <NumberField full label={t('it_pension_payout_years')} help={t('it_pension_payout_years_help')}
-                value={p.itPensionPayoutYears ?? 20} min={5} max={100} step={1}
-                onChange={(v) => set('itPensionPayoutYears')(Math.round(v))} />
-              {p.contributionSplitMode !== 'manual' || (p.manualAvdContribution ?? 0) > 0 ? (
-                retAge < (p.itPensionAccessAge ?? 67) && (
-                  <div className="summary-strip full">{t('it_pension_gap_note', retAge, p.itPensionAccessAge ?? 67)}</div>
+              <NumberField full label={t('it_lump_sum')} help={t('it_lump_sum_help')}
+                value={p.itLumpSumPercent ?? 0} min={0} max={60} step={1}
+                onChange={set('itLumpSumPercent')} />
+              <Select<ItPayoutMode>
+                full
+                label={t('it_payout_mode')}
+                help={t('it_payout_mode_help')}
+                value={p.itPensionPayoutMode ?? 'defined'}
+                options={[
+                  { value: 'defined', label: t('it_payout_mode_defined') },
+                  { value: 'fractional', label: t('it_payout_mode_fractional') },
+                ]}
+                onChange={set('itPensionPayoutMode')}
+              />
+              {(p.itPensionPayoutMode ?? 'defined') === 'fractional' ? (
+                <NumberField full label={t('it_pension_payout_years')} help={t('it_pension_payout_years_help')}
+                  value={p.itPensionPayoutYears ?? 20} min={5} max={100} step={1}
+                  onChange={(v) => set('itPensionPayoutYears')(Math.round(v))} />
+              ) : (
+                <div className="summary-strip full">{t('it_defined_duration_note', itDefinedYears, itEffectiveStartAge)}</div>
+              )}
+              {p.contributionSplitMode !== 'manual' || manualRequested > 0 ? (
+                retAge < itAccessAge && (
+                  <div className="summary-strip full">{t('it_pension_gap_note', retAge, itAccessAge)}</div>
                 )
               ) : null}
             </>}
@@ -255,7 +279,7 @@ export function ParametersPanel({ state, dispatch }: { state: AppState; dispatch
                   min={0}
                   max={p.annualContribution}
                   step={100}
-                  onChange={set('manualAvdContribution')}
+                  onChange={set(country === 'it' ? 'itManualPensionContribution' : 'manualAvdContribution')}
                 />
                 <div className="summary-strip full">
                   {t(

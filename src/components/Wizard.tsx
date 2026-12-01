@@ -24,7 +24,7 @@ function stepsFor(a: WizardAnswers): StepId[] {
   steps.push('withdrawal', 'country');
   if (a.country !== 'simplified') steps.push('personal');
   steps.push('risk');
-  if (a.risk !== 'Protective') steps.push('derisk');
+  if (retirementProfileFor(a.risk, true) !== a.risk) steps.push('derisk');
   steps.push('summary');
   return steps;
 }
@@ -220,7 +220,8 @@ export function Wizard({
           {question(t('wizard_q_country'), t('wizard_q_country_lead'))}
           <ChoiceList label={t('wizard_q_country')}>
             {COUNTRIES.map((c) => (
-              <Choice key={c} selected={answers.country === c} onSelect={() => choose({ country: c })}
+              <Choice key={c} selected={answers.country === c}
+                onSelect={() => choose({ country: c, ...(c === 'it' && answers.marginalTaxRate === 35 ? { marginalTaxRate: 33 } : {}) })}
                 title={t(`wizard_country_${c}` as TranslationKey)}
                 description={t(`wizard_country_${c}_desc` as TranslationKey, num(state.params.capitalGainsTaxRate, 0))} />
             ))}
@@ -273,11 +274,20 @@ export function Wizard({
                   title={t('wizard_it_fund_no')} description={t('wizard_it_fund_no_desc')} />
               </ChoiceList>
               {answers.itPensionFund && (
-                <p className="muted small">
-                  {answers.retirementAge < itAccessAge
-                    ? t('wizard_it_fund_gap', answers.retirementAge, itAccessAge)
-                    : t('wizard_it_fund_access', itAccessAge)}
-                </p>
+                <>
+                  <p className="muted small">
+                    {answers.retirementAge < itAccessAge
+                      ? t('wizard_it_fund_gap', answers.retirementAge, itAccessAge)
+                      : t('wizard_it_fund_access', itAccessAge)}
+                  </p>
+                  <h3>{t('wizard_it_payout_title')}</h3>
+                  <ChoiceList label={t('wizard_it_payout_title')} compact>
+                    <Choice selected={answers.itPayoutMode === 'defined'} onSelect={() => update({ itPayoutMode: 'defined' })}
+                      title={t('wizard_it_defined')} description={t('wizard_it_defined_desc')} />
+                    <Choice selected={answers.itPayoutMode === 'fractional'} onSelect={() => update({ itPayoutMode: 'fractional' })}
+                      title={t('wizard_it_fractional')} description={t('wizard_it_fractional_desc')} />
+                  </ChoiceList>
+                </>
               )}
             </div>
           )}
@@ -302,7 +312,7 @@ export function Wizard({
       body = (
         <>
           {question(t('wizard_q_risk'), t('wizard_q_risk_lead'))}
-          <ChoiceList label={t('wizard_q_risk')}>
+          <ChoiceList label={t('wizard_q_risk')} twoCol>
             {WIZARD_RISK_PROFILES.map((r) => (
               <Choice key={r} selected={answers.risk === r} onSelect={() => choose({ risk: r })}
                 title={`${t(`wizard_risk_${r}` as TranslationKey)} · ${profileName(r)}`}
@@ -335,7 +345,12 @@ export function Wizard({
       if (c === 'de') personal.push(t('wizard_children', answers.childrenCount));
       if (c === 'de' || c === 'it') personal.push(t('wizard_marginal_rate', num(answers.marginalTaxRate, answers.marginalTaxRate % 1 ? 1 : 0)));
       if (c === 'de') personal.push(t(answers.dePayoutMode === 'annuity' ? 'wizard_de_annuity' : 'wizard_de_plan'));
-      if (c === 'it') personal.push(answers.itPensionFund ? t('wizard_it_fund_sum_yes', itAccessAge) : t('wizard_it_fund_sum_no'));
+      if (c === 'it') {
+        personal.push(answers.itPensionFund ? t('wizard_it_fund_sum_yes', itAccessAge) : t('wizard_it_fund_sum_no'));
+        if (answers.itPensionFund) {
+          personal.push(t(answers.itPayoutMode === 'fractional' ? 'wizard_it_fractional' : 'wizard_it_defined'));
+        }
+      }
       const rows: [StepId, string, ReactNode][] = [
         ['age', t('wizard_label_age'), years(answers.currentAge)],
         ['retirement', t('wizard_label_retirement'), yearsToRet > 0 ? t('wizard_sum_retirement', answers.retirementAge, yearsToRet) : t('wizard_sum_retired')],
@@ -346,7 +361,7 @@ export function Wizard({
         ['country', t('wizard_sum_country'), t(`wizard_country_${c}` as TranslationKey)],
         ...(personal.length ? [['personal', t('wizard_q_personal'), personal.join(' · ')] as [StepId, string, ReactNode]] : []),
         ['risk', t('wizard_sum_risk_acc'), <>{profileName(answers.risk)}<span className="wizard-sum-meta">{profileMix(answers.risk)}</span></>],
-        [answers.risk === 'Protective' ? 'risk' : 'derisk', t('wizard_sum_risk_ret'), retProfile === answers.risk
+        [retirementProfileFor(answers.risk, true) === answers.risk ? 'risk' : 'derisk', t('wizard_sum_risk_ret'), retProfile === answers.risk
           ? t('wizard_sum_same_portfolio')
           : <>{profileName(retProfile)}<span className="wizard-sum-meta">{profileMix(retProfile)}</span></>],
       ];
@@ -421,9 +436,9 @@ export function Wizard({
   );
 }
 
-function ChoiceList({ label, compact, children }: { label: string; compact?: boolean; children: ReactNode }) {
+function ChoiceList({ label, compact, twoCol, children }: { label: string; compact?: boolean; twoCol?: boolean; children: ReactNode }) {
   return (
-    <div className={`choice-list${compact ? ' compact' : ''}`} role="group" aria-label={label}>
+    <div className={`choice-list${compact ? ' compact' : ''}${twoCol ? ' two-col' : ''}`} role="group" aria-label={label}>
       {children}
     </div>
   );

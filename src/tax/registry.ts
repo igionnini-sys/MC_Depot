@@ -9,7 +9,7 @@ import type { CountryCode, TaxRegimeDescriptor, TaxSession } from './types';
 export const TAX_REGIMES: readonly TaxRegimeDescriptor[] = [
   { code: 'simplified', implemented: true, verified: true },
   { code: 'de', implemented: true, verified: false },
-  { code: 'it', implemented: true, verified: true },
+  { code: 'it', implemented: true, verified: false },
   { code: 'nl', implemented: true, verified: false },
 ];
 

@@ -8,7 +8,7 @@ import {
 import type { SimulationParams, SimulationResults } from '../engine/types';
 import { useI18n } from '../i18n';
 import { abgeltungsteuerCombinedRate, sparerPauschbetragForYear } from '../tax/de';
-import { italianPensionPayoutTaxRate } from '../tax/it';
+import { italianManualPensionContribution, italianPensionAccessAge, italianPensionPayoutTaxRate } from '../tax/it';
 import { box3ParamsForYear } from '../tax/nl';
 import { ComparisonCharts, CorrelationCharts, DistributionCharts, LossProbabilityChart, PhaseComparisonChart, TrajectoryFanChart, VarDistributionChart } from './ResultsCharts';
 import { Alert, Card, Collapsible, DataTable, Segmented, Stat, StatGrid, Tabs, type Tone } from './ui';
@@ -307,8 +307,12 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
   const deAbgRate = abgeltungsteuerCombinedRate(p.kirchensteuer ?? 'none') * 100;
   const dePauschbetrag = sparerPauschbetragForYear(p.filingStatus ?? 'single', 1);
   const itHasMembership = (p.itPriorPensionYears ?? 0) > 0 ||
-    (p.annualContribution > 0 && (p.contributionSplitMode !== 'manual' || (p.manualAvdContribution ?? 0) > 0));
-  const itPensionRate = italianPensionPayoutTaxRate((p.itPriorPensionYears ?? 0) + (itHasMembership ? p.yearsToRetirement : 0)) * 100;
+    (p.annualContribution > 0 && (p.contributionSplitMode !== 'manual' || italianManualPensionContribution(p) > 0));
+  const itPayoutMode = p.itPensionPayoutMode ?? 'defined';
+  const itRetAge = (p.currentAge ?? 30) + Math.trunc(p.yearsToRetirement);
+  const itGapYears = Math.max(0, italianPensionAccessAge(p) - itRetAge);
+  const itYearsAtPayoutStart = (p.itPriorPensionYears ?? 0) + (itHasMembership ? Math.trunc(p.yearsToRetirement) + itGapYears : 0);
+  const itPensionRate = italianPensionPayoutTaxRate(itYearsAtPayoutStart, itPayoutMode) * 100;
   const nlYp = box3ParamsForYear(p.startYear ?? 2027);
   const nlAllowance = (p.filingStatus ?? 'single') === 'couple' ? nlYp.allowanceCouple : nlYp.allowanceSingle;
 
@@ -389,12 +393,15 @@ function TaxAnalysis({ bundle }: { bundle: ResultsBundle }) {
             <p className="muted small">{t('de_tax_exclusions')}</p>
           </>
         ) : isIt ? (
-          <ol className="plain-list">
-            <li>{t('it_tax_mech_1')}</li>
-            <li>{t('it_tax_mech_2')}</li>
-            <li>{t('it_tax_mech_3', num(itPensionRate, 2))}</li>
-            <li>{t('it_tax_mech_4')}</li>
-          </ol>
+          <>
+            <ol className="plain-list">
+              <li>{t('it_tax_mech_1')}</li>
+              <li>{t('it_tax_mech_2')}</li>
+              <li>{t('it_tax_mech_3', num(itPensionRate, 2))}</li>
+              <li>{t('it_tax_mech_4')}</li>
+            </ol>
+            <p className="muted small">{t('it_tax_exclusions')}</p>
+          </>
         ) : isNl ? (
           <ol className="plain-list">
             <li>{t('nl_tax_mech_1', eur(nlAllowance), num(nlYp.taxRate * 100, 1))}</li>

@@ -12,12 +12,15 @@ import {
 import { computeItalianPortfolioProfile, ItalianPositionBrokerage } from './brokerage';
 
 describe('Italy tax engine — Step 5 acceptance tests', () => {
-  it('computes pension fund payout tax rate (15% down to 9% after 35 years)', () => {
+  it('computes pension fund payout tax rate (15%→9% standard, 20%→15% fractional)', () => {
     expect(italianPensionPayoutTaxRate(10)).toBeCloseTo(0.15, 6);
     expect(italianPensionPayoutTaxRate(15)).toBeCloseTo(0.15, 6);
     expect(italianPensionPayoutTaxRate(25)).toBeCloseTo(0.12, 6);
     expect(italianPensionPayoutTaxRate(35)).toBeCloseTo(0.09, 6);
     expect(italianPensionPayoutTaxRate(45)).toBeCloseTo(0.09, 6);
+    expect(italianPensionPayoutTaxRate(15, 'fractional')).toBeCloseTo(0.20, 6);
+    expect(italianPensionPayoutTaxRate(25, 'fractional')).toBeCloseTo(0.175, 6);
+    expect(italianPensionPayoutTaxRate(35, 'fractional')).toBeCloseTo(0.15, 6);
   });
 
   it('applies 0.20% stamp duty before end-of-year contribution and 26% capital gains tax with gross-up', () => {
@@ -144,7 +147,7 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
 
   it('waits for the access age even with enough participation years', () => {
     const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPriorPensionYears: 5,
-      currentAge: 60, yearsToRetirement: 1, itPensionAccessAge: 67, itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
+      currentAge: 60, yearsToRetirement: 1, itPensionAccessAge: 67, itPensionPayoutMode: 'fractional', itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
     session.onAccumulationYear(0, 1000, 0);
     // Retired at 61: ages 61–66 receive nothing from the fund.
     for (let year = 0; year < 6; year++) {
@@ -160,15 +163,16 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
 
   it('pays only the scheduled installment and reinvests any surplus without counting a new external contribution', () => {
     const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPriorPensionYears: 5,
-      itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
+      itPensionPayoutMode: 'fractional', itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
     session.onAccumulationYear(0, 5000, 0);
     session.applyRetirementReturn(0);
     const first = session.withdraw(100, 0);
     expect(first.netWithdrawal).toBeCloseTo(100, 6);
     expect(session.pensionFund.portfolioValue).toBeCloseTo(4000, 6);
-    expect(session.brokerage.portfolioValue).toBeCloseTo(750, 6);
+    // Fractional payout under L. 199/2025: 1,000 € gross taxed at 20% = 800 € net; 100 € spent, 700 € reinvested.
+    expect(session.brokerage.portfolioValue).toBeCloseTo(700, 6);
     expect(session.totalContributions).toBe(5000);
-    expect(session.totalWithdrawals).toBeCloseTo(250, 6);
+    expect(session.totalWithdrawals).toBeCloseTo(300, 6);
     session.applyRetirementReturn(0);
     const second = session.withdraw(10000, 1);
     expect(session.pensionFund.portfolioValue).toBeCloseTo(3000, 6);
@@ -177,7 +181,7 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
 
   it('pays five annual installments and does not allow the 2026 payout before its introduction', () => {
     const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', startYear: 2025, yearsToRetirement: 0,
-      currentAge: 67, itPriorPensionYears: 5, itPensionPayoutYears: 5 });
+      currentAge: 67, itPriorPensionYears: 5, itPensionPayoutMode: 'fractional', itPensionPayoutYears: 5 });
     session.pensionFund.addContributionFast(5000, 0, 5300, 0);
     session.applyRetirementReturn(0);
     expect(session.withdraw(10000, 0).netWithdrawal).toBe(0);
@@ -190,11 +194,11 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
 
   it('reinvests an installment even when no spending is requested', () => {
     const session = new ItalyTaxSession({ ...DEFAULT_PARAMS, taxCountry: 'it', itPriorPensionYears: 5,
-      itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
+      itPensionPayoutMode: 'fractional', itPensionPayoutYears: 5, accumulationMarginalTaxRate: 0 });
     session.onAccumulationYear(0, 5000, 0);
     session.applyRetirementReturn(0);
     expect(session.withdraw(0, 0).netWithdrawal).toBe(0);
-    expect(session.brokerage.portfolioValue).toBeCloseTo(850, 6);
+    expect(session.brokerage.portfolioValue).toBeCloseTo(800, 6);
     expect(session.pensionFund.portfolioValue).toBeCloseTo(4000, 6);
     expect(session.totalContributions).toBe(5000);
   });
@@ -202,12 +206,12 @@ describe('Italy tax engine — Step 5 acceptance tests', () => {
   it('reflects the access age and installment limits in full simulation success', () => {
     const asset: Asset = { name: 'Stocks', allocation: 100, ter: 0, return: 0, volatility: 0, min_return: 0, max_return: 0 };
     const params = { ...DEFAULT_PARAMS, taxCountry: 'it' as const, nSimulations: 1, currentAge: 66, yearsToRetirement: 1,
-      yearsRetired: 1, annualContribution: 5000, inflation: 0, withdrawal: 800, itPriorPensionYears: 5,
-      itPensionPayoutYears: 5, itPensionAccessAge: 70, accumulationMarginalTaxRate: 0 };
+      yearsRetired: 1, annualContribution: 5000, inflation: 0, withdrawal: 750, itPriorPensionYears: 5,
+      itPensionPayoutMode: 'fractional' as const, itPensionPayoutYears: 5, itPensionAccessAge: 70, accumulationMarginalTaxRate: 0 };
     const request = { params, accumulationAssets: [asset], retirementAssets: [asset], correlation: null, seed: 1 };
     expect(runSimulation(request).success[0]).toBe(0);
     expect(runSimulation({ ...request, params: { ...params, itPensionAccessAge: 67 } }).success[0]).toBe(1);
-    expect(runSimulation({ ...request, params: { ...params, withdrawal: 900, itPensionAccessAge: 67 } }).success[0]).toBe(0);
+    expect(runSimulation({ ...request, params: { ...params, withdrawal: 850, itPensionAccessAge: 67 } }).success[0]).toBe(0);
   });
 
   it('reinvests the IRPEF saved by the deduction in the brokerage account', () => {

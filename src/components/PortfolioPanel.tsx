@@ -18,10 +18,29 @@ export function assetColor(th: ChartTheme, name: string): string {
 export function PortfolioPanel({ state, dispatch }: { state: AppState; dispatch: (a: Action) => void }) {
   const { t } = useI18n();
   const [phase, setPhase] = useState<Phase>('accumulation');
+  const [savedFlash, setSavedFlash] = useState(false);
+  const bothValid = isAllocationValid(state.assets.accumulation) && isAllocationValid(state.assets.retirement);
+
+  const quickSave = () => {
+    if (!bothValid) return;
+    const label = state.useSamePortfolio
+      ? `${state.selectedProfile.accumulation} #${state.savedPortfolios.length + 1}`
+      : `${state.selectedProfile.accumulation} → ${state.selectedProfile.retirement} #${state.savedPortfolios.length + 1}`;
+    dispatch({ type: 'savePortfolio', name: label });
+    setSavedFlash(true);
+    setTimeout(() => setSavedFlash(false), 1800);
+  };
 
   return (
     <div className="stack">
-      <Card title={t('portfolio_config')}>
+      <Card
+        title={t('portfolio_config')}
+        actions={(
+          <button type="button" className="btn secondary sm" disabled={!bothValid} onClick={quickSave}>
+            {savedFlash ? `✓ ${t('compare_saved_badge')}` : `+ ${t('compare_save_current')}`}
+          </button>
+        )}
+      >
         <Switch
           label={t('use_same_portfolio')}
           help={t('use_same_portfolio_help')}
@@ -124,17 +143,21 @@ function AssetRow({ asset, german, italian, onChange }: { asset: Asset; german: 
   const th = useChartTheme();
   const [open, setOpen] = useState(false);
 
+  const itRule = useMemo(
+    () => (italian ? computeItalianPortfolioProfile([{ ...asset, allocation: 100 }]).positions[0] : undefined),
+    [asset, italian],
+  );
+
   const wrapperLabel = useMemo(() => {
     if (german) {
       const rule = computePortfolioTaxProfile([{ ...asset, allocation: 100 }]).positions?.[0];
       return rule ? t(`de_wrapper_${rule.treatment}` as TranslationKey) : null;
     }
     if (italian) {
-      const rule = computeItalianPortfolioProfile([{ ...asset, allocation: 100 }]).positions[0];
-      return rule ? t(`it_wrapper_${rule.treatment}` as TranslationKey) : null;
+      return itRule ? t(`it_wrapper_${itRule.treatment}` as TranslationKey) : null;
     }
     return null;
-  }, [asset, german, italian, t]);
+  }, [asset, german, italian, itRule, t]);
 
   const hasCustomTax =
     (german && Boolean(asset.germanTaxTreatment || (asset.distributionYield ?? 0) > 0)) ||
@@ -198,11 +221,11 @@ function AssetRow({ asset, german, italian, onChange }: { asset: Asset; german: 
               options={(['default', 'fund', 'security', 'governmentBond', 'cash'] as const)
                 .map((value) => ({ value, label: t(('it_wrapper_' + value) as TranslationKey) }))}
               onChange={(value) => onChange({ italianTaxTreatment: value === 'default' ? undefined : value })} />
-            {(asset.italianTaxTreatment === 'fund' || (!asset.italianTaxTreatment && asset.name !== 'Cash')) &&
+            {itRule?.treatment === 'fund' &&
               <NumberField label={t('it_fund_government_share')} help={t('it_fund_government_share_help')}
                 value={asset.italianGovernmentShare ?? 0} min={0} max={100} step={1}
                 onChange={(value) => onChange({ italianGovernmentShare: value })} />}
-            {(asset.italianTaxTreatment ?? (asset.name === 'Cash' ? 'cash' : 'fund')) !== 'cash' &&
+            {itRule?.treatment !== 'cash' &&
               <NumberField label={t('it_distribution_yield')} help={t('it_distribution_yield_help')}
                 value={asset.distributionYield ?? 0} min={0} max={100} step={0.1} decimals={2}
                 onChange={(value) => onChange({ distributionYield: value })} />}

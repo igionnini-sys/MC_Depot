@@ -150,6 +150,16 @@
     }
   },
   "asset_profiles": {
+    "AllBonds": [
+      { "name": "Stocks", "allocation": 0, "ter": 0.2 },
+      { "name": "Bond", "allocation": 100, "ter": 0.1 },
+      { "name": "Gold", "allocation": 0, "ter": 0.12 },
+      { "name": "REIT", "allocation": 0, "ter": 0.3 },
+      { "name": "Commodities", "allocation": 0, "ter": 0.4 },
+      { "name": "Cash", "allocation": 0, "ter": 0 },
+      { "name": "UserAsset1", "allocation": 0, "ter": 0 },
+      { "name": "UserAsset2", "allocation": 0, "ter": 0 }
+    ],
     "Protective": [
       { "name": "Stocks", "allocation": 20, "ter": 0.2 },
       { "name": "Bond", "allocation": 55, "ter": 0.1 },
@@ -180,16 +190,6 @@
       { "name": "UserAsset1", "allocation": 0, "ter": 0 },
       { "name": "UserAsset2", "allocation": 0, "ter": 0 }
     ],
-    "Aggressive": [
-      { "name": "Stocks", "allocation": 80, "ter": 0.2 },
-      { "name": "Bond", "allocation": 20, "ter": 0.1 },
-      { "name": "Gold", "allocation": 0, "ter": 0.12 },
-      { "name": "REIT", "allocation": 0, "ter": 0.3 },
-      { "name": "Commodities", "allocation": 0, "ter": 0.4 },
-      { "name": "Cash", "allocation": 0, "ter": 0 },
-      { "name": "UserAsset1", "allocation": 0, "ter": 0 },
-      { "name": "UserAsset2", "allocation": 0, "ter": 0 }
-    ],
     "Dynamic": [
       { "name": "Stocks", "allocation": 70, "ter": 0.2 },
       { "name": "Bond", "allocation": 10, "ter": 0.1 },
@@ -200,10 +200,20 @@
       { "name": "UserAsset1", "allocation": 0, "ter": 0 },
       { "name": "UserAsset2", "allocation": 0, "ter": 0 }
     ],
-    "StrategicAccumulation": [
-      { "name": "Stocks", "allocation": 70, "ter": 0.2 },
+    "Aggressive": [
+      { "name": "Stocks", "allocation": 80, "ter": 0.2 },
+      { "name": "Bond", "allocation": 20, "ter": 0.1 },
+      { "name": "Gold", "allocation": 0, "ter": 0.12 },
+      { "name": "REIT", "allocation": 0, "ter": 0.3 },
+      { "name": "Commodities", "allocation": 0, "ter": 0.4 },
+      { "name": "Cash", "allocation": 0, "ter": 0 },
+      { "name": "UserAsset1", "allocation": 0, "ter": 0 },
+      { "name": "UserAsset2", "allocation": 0, "ter": 0 }
+    ],
+    "AllStocks": [
+      { "name": "Stocks", "allocation": 100, "ter": 0.2 },
       { "name": "Bond", "allocation": 0, "ter": 0.1 },
-      { "name": "Gold", "allocation": 30, "ter": 0.12 },
+      { "name": "Gold", "allocation": 0, "ter": 0.12 },
       { "name": "REIT", "allocation": 0, "ter": 0.3 },
       { "name": "Commodities", "allocation": 0, "ter": 0.4 },
       { "name": "Cash", "allocation": 0, "ter": 0 },
@@ -217,6 +227,16 @@
       { "name": "REIT", "allocation": 15, "ter": 0.3 },
       { "name": "Commodities", "allocation": 15, "ter": 0.4 },
       { "name": "Cash", "allocation": 10, "ter": 0 },
+      { "name": "UserAsset1", "allocation": 0, "ter": 0 },
+      { "name": "UserAsset2", "allocation": 0, "ter": 0 }
+    ],
+    "StrategicAccumulation": [
+      { "name": "Stocks", "allocation": 70, "ter": 0.2 },
+      { "name": "Bond", "allocation": 0, "ter": 0.1 },
+      { "name": "Gold", "allocation": 30, "ter": 0.12 },
+      { "name": "REIT", "allocation": 0, "ter": 0.3 },
+      { "name": "Commodities", "allocation": 0, "ter": 0.4 },
+      { "name": "Cash", "allocation": 0, "ter": 0 },
       { "name": "UserAsset1", "allocation": 0, "ter": 0 },
       { "name": "UserAsset2", "allocation": 0, "ter": 0 }
     ],

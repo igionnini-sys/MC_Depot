@@ -14,6 +14,38 @@ const previousEuropeanDefaults: Record<string, Characteristics> = {
 };
 
 export const PROFILE_KEYS = Object.keys(profiles);
+export const PREDEFINED_PROFILES = [
+  'AllBonds',
+  'Protective',
+  'Conservative',
+  'Moderate',
+  'Dynamic',
+  'Aggressive',
+  'AllStocks',
+  'Diversified',
+  'StrategicAccumulation',
+  'StrategicDecumulation',
+] as const;
+export type PredefinedProfile = (typeof PREDEFINED_PROFILES)[number];
+
+export const DERISK_PROFILE: Record<PredefinedProfile, PredefinedProfile> = {
+  AllBonds: 'AllBonds',
+  Protective: 'Protective',
+  Conservative: 'Protective',
+  Moderate: 'Conservative',
+  Dynamic: 'Moderate',
+  Aggressive: 'Dynamic',
+  AllStocks: 'Aggressive',
+  Diversified: 'Conservative',
+  StrategicAccumulation: 'StrategicDecumulation',
+  StrategicDecumulation: 'Conservative',
+};
+
+/** Next more conservative profile used when de-risking in retirement. */
+export function deriskProfileFor(profile: string): string {
+  return (DERISK_PROFILE as Record<string, string>)[profile] ?? profile;
+}
+
 export const DEFAULT_ACCUMULATION_PROFILE = 'Moderate';
 export const DEFAULT_RETIREMENT_PROFILE = 'Conservative';
 

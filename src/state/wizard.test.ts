@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getProfileData } from '../config';
 import { initialState, isAllocationValid, reducer } from './store';
-import { answersFromState, applyWizardAnswers, retirementProfileFor, validateAnswers, type WizardAnswers } from './wizard';
+import { WIZARD_RISK_PROFILES, answersFromState, applyWizardAnswers, retirementProfileFor, validateAnswers, type WizardAnswers } from './wizard';
 
 const base: WizardAnswers = {
   currentAge: 35,
@@ -15,6 +15,7 @@ const base: WizardAnswers = {
   childrenCount: 0,
   marginalTaxRate: 33,
   itPensionFund: true,
+  itPayoutMode: 'defined',
   dePayoutMode: 'plan',
   risk: 'Moderate',
   derisk: true,
@@ -59,6 +60,7 @@ describe('guided mode', () => {
     expect(de.params).toMatchObject({ filingStatus: 'couple', childrenCount: 2, accumulationMarginalTaxRate: 38 });
     expect(applyWizardAnswers(start, { ...base, country: 'de', dePayoutMode: 'annuity' }).params.dePayoutMode).toBe('annuity');
     expect(applyWizardAnswers(start, { ...base, country: 'it', dePayoutMode: 'annuity' }).params.dePayoutMode).toBe('plan');
+    expect(applyWizardAnswers(start, { ...base, country: 'it', itPayoutMode: 'fractional' }).params.itPensionPayoutMode).toBe('fractional');
     const nl = applyWizardAnswers(start, { ...base, country: 'nl', filingStatus: 'couple', childrenCount: 3, marginalTaxRate: 50 });
     expect(nl.params.filingStatus).toBe('couple');
     expect(nl.params.childrenCount).toBe(start.params.childrenCount);
@@ -90,5 +92,30 @@ describe('guided mode', () => {
   it('applies the answers through the reducer action', () => {
     const start = initialState();
     expect(reducer(start, { type: 'applyWizard', answers: base })).toEqual(applyWizardAnswers(start, base));
+  });
+
+  it('offers all 10 predefined allocations including AllBonds and AllStocks with valid derisking and round-trip', () => {
+    expect(WIZARD_RISK_PROFILES).toHaveLength(10);
+    expect(WIZARD_RISK_PROFILES).toContain('AllBonds');
+    expect(WIZARD_RISK_PROFILES).toContain('AllStocks');
+    expect(WIZARD_RISK_PROFILES).toContain('Diversified');
+    expect(WIZARD_RISK_PROFILES).toContain('StrategicAccumulation');
+    expect(WIZARD_RISK_PROFILES).toContain('StrategicDecumulation');
+
+    const stocksOnly = getProfileData('AllStocks');
+    expect(stocksOnly.find((a) => a.name === 'Stocks')?.allocation).toBe(100);
+    expect(isAllocationValid(stocksOnly)).toBe(true);
+
+    const bondsOnly = getProfileData('AllBonds');
+    expect(bondsOnly.find((a) => a.name === 'Bond')?.allocation).toBe(100);
+    expect(isAllocationValid(bondsOnly)).toBe(true);
+
+    expect(retirementProfileFor('AllStocks', true)).toBe('Aggressive');
+    expect(retirementProfileFor('AllBonds', true)).toBe('AllBonds');
+    expect(retirementProfileFor('StrategicAccumulation', true)).toBe('StrategicDecumulation');
+
+    const applied = applyWizardAnswers(initialState(), { ...base, risk: 'AllStocks', derisk: false });
+    expect(answersFromState(applied).risk).toBe('AllStocks');
+    expect(applied.assets.accumulation.find((a) => a.name === 'Stocks')?.allocation).toBe(100);
   });
 });
