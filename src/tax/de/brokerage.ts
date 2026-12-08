@@ -244,10 +244,12 @@ export class GermanBrokerageContainer {
   private payTax(delta: number): void {
     this.totalTaxesPaid += delta;
     this.cash -= delta;
-    for (let attempt = 0; this.cash < -1e-7 && attempt < 40; attempt++) {
+    let taxRateEstimate = 0;
+    for (let attempt = 0; this.cash < -1e-10 && attempt < 40; attempt++) {
       const invested = this.positions.reduce((sum, p) => sum + p.value, 0);
       if (invested <= 1e-9) break;
-      const gross = Math.min(invested, -this.cash / .6);
+      const rawGross = taxRateEstimate > 0 ? -this.cash / (1 - taxRateEstimate) : -this.cash;
+      const gross = Math.min(invested, rawGross);
       this.resetSale();
       for (const p of this.positions) this.sell(p, gross * p.value / invested);
       this.cash += gross;
@@ -255,8 +257,9 @@ export class GermanBrokerageContainer {
       this.totalCapitalGainsRealized += Math.max(0, this.lastEconomicGain);
       this.totalTaxesPaid += extraTax;
       this.cash -= extraTax;
+      taxRateEstimate = gross > 1e-9 && extraTax > 0 ? Math.min(0.49, extraTax / gross) : 0;
     }
-    if (Math.abs(this.cash) < 1e-7) this.cash = 0;
+    if (Math.abs(this.cash) < 1e-10) this.cash = 0;
   }
   private reinvestCash(): void {
     if (this.cash <= 1e-8) return;

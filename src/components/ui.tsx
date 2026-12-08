@@ -151,7 +151,8 @@ export function NumberField({ label, value, onChange, min, max, step = 1, decima
           onChange={(e) => {
             setText(e.target.value);
             const v = parse(e.target.value);
-            if (e.target.value.trim() !== '' && Number.isFinite(v)) onChange(clamp(v));
+            const inRange = (min === undefined || v >= min) && (max === undefined || v <= max);
+            if (e.target.value.trim() !== '' && Number.isFinite(v) && inRange) onChange(v);
           }}
           onBlur={() => {
             focused.current = false;
@@ -161,6 +162,13 @@ export function NumberField({ label, value, onChange, min, max, step = 1, decima
             setText(fmt(next));
           }}
           onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              const v = parse(text);
+              const next = Number.isFinite(v) && text.trim() !== '' ? clamp(v) : value;
+              onChange(next);
+              setText(fmt(next));
+              return;
+            }
             if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
             e.preventDefault();
             const next = clamp(+(value + (e.key === 'ArrowUp' ? step : -step)).toFixed(6));

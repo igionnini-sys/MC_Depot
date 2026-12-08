@@ -103,7 +103,6 @@ export function applyWizardAnswers(s: AppState, a: WizardAnswers): AppState {
     params.itPensionPayoutMode = a.itPayoutMode;
     if (!a.itPensionFund) {
       params.contributionSplitMode = 'manual';
-      params.manualAvdContribution = 0;
       params.itManualPensionContribution = 0;
     } else if (params.contributionSplitMode === 'manual' && (params.itManualPensionContribution ?? params.manualAvdContribution ?? 0) === 0) {
       params.contributionSplitMode = 'auto';

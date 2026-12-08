@@ -80,9 +80,11 @@ describe('guided mode', () => {
     expect(validateAnswers({ ...base, retirementAge: 35, planUntilAge: 90 })).toBeNull();
   });
 
-  it('turns the Italian pension fund off and on again', () => {
-    const off = applyWizardAnswers(initialState(), { ...base, itPensionFund: false });
-    expect(off.params).toMatchObject({ contributionSplitMode: 'manual', manualAvdContribution: 0 });
+  it('turns the Italian pension fund off and on again without clobbering German AVD manual setting', () => {
+    const init = initialState();
+    const off = applyWizardAnswers(init, { ...base, itPensionFund: false });
+    expect(off.params).toMatchObject({ contributionSplitMode: 'manual', itManualPensionContribution: 0 });
+    expect(off.params.manualAvdContribution).toBe(init.params.manualAvdContribution);
     expect(answersFromState(off).itPensionFund).toBe(false);
     const on = applyWizardAnswers(off, base);
     expect(on.params.contributionSplitMode).toBe('auto');

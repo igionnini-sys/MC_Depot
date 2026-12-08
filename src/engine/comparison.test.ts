@@ -2,10 +2,12 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { COMPARE_PRESET_KEYS, ComparisonPanel, buildComparisonCandidates } from '../components/ComparisonPanel';
+import { escapeHtml } from '../components/Chart';
 import { CORRELATION_ASSETS, getProfileData, scenarioMatrix } from '../config';
 import { I18nProvider, makeI18n } from '../i18n';
 import { DEFAULT_PARAMS, initialState, migrateState, reducer } from '../state/store';
 import { alignCandidatesForComparison, runPortfolioComparison } from './comparison';
+import { cagr } from './stats';
 
 describe('asset-allocation comparison engine & state', () => {
   it('aligns candidate asset universes so identical allocations with different zero-weight rows get bit-identical paths', () => {
@@ -60,6 +62,11 @@ describe('asset-allocation comparison engine & state', () => {
     // Higher equity share yields higher median accumulation over 30 years
     expect(agg.accumulationNominal.median).toBeGreaterThan(mod.accumulationNominal.median);
     expect(mod.accumulationNominal.median).toBeGreaterThan(prot.accumulationNominal.median);
+    expect(agg.cagrAccMedian).toBeGreaterThan(mod.cagrAccMedian);
+    expect(mod.cagrAccMedian).toBeGreaterThan(prot.cagrAccMedian);
+    expect(prot.cagrAccMedian).toBeGreaterThan(0);
+    expect(mod.cagrAccMedian).toBeCloseTo(cagr(mod.accumulationNominal.median, res.totalDeposited, 30), 6);
+    expect(mod.cagrAccRealMedian).toBeCloseTo(cagr(mod.accumulationReal.median, res.totalDepositedReal, 30), 6);
 
     for (const item of res.items) {
       expect(item.sustainableAnnualP10).toBeDefined();
@@ -162,5 +169,11 @@ describe('asset-allocation comparison engine & state', () => {
     );
     expect(html).toContain(t('compare_title'));
     expect(html).toContain(t('compare_run', built.candidates.length));
+  });
+
+  it('escapes HTML special characters in chart tooltip strings', () => {
+    expect(escapeHtml('<img src=x onerror="alert(1)"> & \'test\'')).toBe(
+      '&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &#39;test&#39;',
+    );
   });
 });

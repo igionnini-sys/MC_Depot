@@ -1,7 +1,7 @@
 /** App shell (port of STRM.py main()). */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CORRELATION_ASSETS, deriskProfileFor, scenarioMatrix, type ScenarioKey } from './config';
-import { totalDeposited } from './engine/stats';
+import { totalDeposited, totalDepositedReal } from './engine/stats';
 import type { SimulationRequest, SimulationResults } from './engine/types';
 import { ChartThemeContext, chartTheme } from './components/Chart';
 import { buildComparisonCandidates, ComparisonPanel, type ComparisonBundle } from './components/ComparisonPanel';
@@ -25,14 +25,17 @@ type Screen = 'home' | 'wizard' | 'manual';
 const appName = 'AS_FInance';
 
 function useResolvedDark(theme: Theme) {
-  const query = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  const [systemDark, setSystemDark] = useState(!!query?.matches);
+  const [systemDark, setSystemDark] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
   useEffect(() => {
-    if (!query) return;
+    if (typeof window === 'undefined') return;
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemDark(query.matches);
     const fn = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     query.addEventListener('change', fn);
     return () => query.removeEventListener('change', fn);
-  }, [query]);
+  }, []);
   return theme === 'dark' || (theme === 'system' && systemDark);
 }
 
@@ -115,6 +118,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
       results,
       params: p,
       totalDeposited: totalDeposited(p.initialAmount, p.annualContribution, p.yearsToRetirement, p.adjustContributionInflation, p.inflation),
+      totalDepositedReal: totalDepositedReal(p.initialAmount, p.annualContribution, p.yearsToRetirement, p.adjustContributionInflation, p.inflation),
       correlationScenario: meta?.correlationScenario ?? null,
       inputSignature: meta?.signature,
     });
@@ -153,7 +157,8 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
   const applyComparedCandidate = (id: string) => {
     if (id.startsWith('preset:')) {
       const key = id.slice('preset:'.length);
-      const retKey = deriskPresets ? deriskProfileFor(key) : key;
+      const useDerisk = cmpBundle?.deriskPresets ?? deriskPresets;
+      const retKey = useDerisk ? deriskProfileFor(key) : key;
       dispatch({ type: 'applyPresetBoth', profile: key, retirementProfile: retKey });
       setView('portfolio');
     } else if (id.startsWith('saved:')) {
@@ -175,6 +180,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
       signature: inputSignature(s),
       correlationScenario: s.correlation.enabled ? s.correlation.scenario : null,
     };
+    const seed = (Math.random() * 2 ** 32) >>> 0;
     sim.run({
       params: s.params,
       accumulationAssets: v.acc,
@@ -182,6 +188,7 @@ function Shell({ state, dispatch }: { state: AppState; dispatch: (a: Action) => 
       correlation: s.correlation.enabled
         ? { enabled: true, assets: CORRELATION_ASSETS, matrix: scenarioMatrix(s.correlation.scenario) }
         : null,
+      seed,
     });
   };
 

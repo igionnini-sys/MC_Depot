@@ -7,7 +7,7 @@
  */
 import { CORRELATION_ASSETS } from '../config';
 import { runSimulation } from './simulation';
-import { cagr, conditionalVaR, percentile, percentileStats, probabilityBelow, totalDeposited, valueAtRisk, type PercentileStats } from './stats';
+import { cagr, conditionalVaR, percentile, percentileStats, probabilityBelow, totalDeposited, totalDepositedReal, valueAtRisk, type PercentileStats } from './stats';
 import { sustainableWithdrawals } from './sustainable';
 import type { Asset, CorrelationSettings, SimulationParams, TrajectoryPercentiles } from './types';
 
@@ -41,6 +41,7 @@ export interface ComparisonItemResult {
   finalNominal: PercentileStats;
   finalReal: PercentileStats;
   cagrAccMedian: number;
+  cagrAccRealMedian: number;
   var5AccNominal: number;
   cvar5AccNominal: number;
   var5AccReal: number;
@@ -60,6 +61,7 @@ export interface ComparisonResults {
   items: ComparisonItemResult[];
   params: SimulationParams;
   totalDeposited: number;
+  totalDepositedReal: number;
   correlationUsed: boolean;
   seed: number;
 }
@@ -138,6 +140,7 @@ export function runPortfolioComparison(req: ComparisonRequest, onProgress?: Comp
   const totalSteps = Math.max(1, count * stepsPerCandidate);
 
   const deposited = totalDeposited(p.initialAmount, p.annualContribution, p.yearsToRetirement, p.adjustContributionInflation, p.inflation);
+  const depositedReal = totalDepositedReal(p.initialAmount, p.annualContribution, p.yearsToRetirement, p.adjustContributionInflation, p.inflation);
   const inflation = p.inflation / 100;
   const finalDeflator = (1 + inflation) ** (p.yearsToRetirement + p.yearsRetired);
 
@@ -198,7 +201,8 @@ export function runPortfolioComparison(req: ComparisonRequest, onProgress?: Comp
       accumulationReal: accReal,
       finalNominal: finNom,
       finalReal: finReal,
-      cagrAccMedian: p.yearsToRetirement > 0 && deposited > 0 ? cagr(deposited, accNom.median, p.yearsToRetirement) : 0,
+      cagrAccMedian: p.yearsToRetirement > 0 && deposited > 0 ? cagr(accNom.median, deposited, p.yearsToRetirement) : 0,
+      cagrAccRealMedian: p.yearsToRetirement > 0 && depositedReal > 0 ? cagr(accReal.median, depositedReal, p.yearsToRetirement) : 0,
       var5AccNominal: valueAtRisk(r.accumulationNominal),
       cvar5AccNominal: conditionalVaR(r.accumulationNominal),
       var5AccReal: valueAtRisk(r.accumulation),
@@ -218,6 +222,7 @@ export function runPortfolioComparison(req: ComparisonRequest, onProgress?: Comp
     items,
     params: p,
     totalDeposited: deposited,
+    totalDepositedReal: depositedReal,
     correlationUsed: !!correlation?.enabled,
     seed,
   };

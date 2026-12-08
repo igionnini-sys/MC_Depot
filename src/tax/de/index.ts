@@ -72,7 +72,7 @@ export class GermanyTaxSession implements TaxSession {
   private payPension(age: number, year: number, otherIncome: number, factor: number): WithdrawalResult {
     if (age < this.payoutAge) return EMPTY;
     this.avd.preparePayout(age, year, this.payoutEndAge, (this.params.deLumpSumPercent ?? 0) / 100,
-      this.params.dePayoutMode ?? 'plan', this.params.deAnnuityMonthlyPer10k ?? AVD_DEFAULT_ANNUITY_MONTHLY_PER_10K);
+      this.params.dePayoutMode ?? 'plan', this.params.deAnnuityMonthlyPer10k ?? AVD_DEFAULT_ANNUITY_MONTHLY_PER_10K, factor);
     const capital = this.avd.withdrawGross(this.avd.scheduledGross, otherIncome, factor);
     const annuity = this.avd.payAnnuity(otherIncome, factor);
     if (annuity.grossWithdrawal <= 0) return capital;

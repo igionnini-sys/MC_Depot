@@ -114,7 +114,7 @@ export interface SimulationResults {
   /** 1 only when every scheduled withdrawal was funded (including exact final depletion). */
   success: Uint8Array;
   /** Number of retirement years whose requested withdrawal was not funded. */
-  shortfallYears: Uint8Array;
+  shortfallYears: Uint16Array;
   /** End-of-accumulation value in today's euros. */
   accumulation: Float64Array;
   /** End-of-accumulation value, nominal. */

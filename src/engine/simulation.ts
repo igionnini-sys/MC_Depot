@@ -97,7 +97,7 @@ export function runSimulation(req: SimulationRequest, onProgress?: ProgressFn): 
   const totalYears = Math.max(0, Math.trunc(p.yearsToRetirement)) + Math.max(0, Math.trunc(p.yearsRetired));
   const out = {
     success: new Uint8Array(n),
-    shortfallYears: new Uint8Array(n),
+    shortfallYears: new Uint16Array(n),
     accumulation: new Float64Array(n),
     accumulationNominal: new Float64Array(n),
     final: new Float64Array(n),

@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { boxStats, corrcoef, histogram, histogram2d, max, min, type HistogramBin } from '../engine/stats';
 import type { SimulationParams, SimulationResults } from '../engine/types';
 import { useI18n, type Lang } from '../i18n';
-import { baseOption, Chart, compactEur, useChartTheme, type ChartTheme, type EChartsOption } from './Chart';
+import { baseOption, Chart, compactEur, escapeHtml, useChartTheme, type ChartTheme, type EChartsOption } from './Chart';
 import type { PhaseRisk } from './ResultsView';
 import { Stat, StatGrid } from './ui';
 
@@ -45,7 +45,7 @@ function OverlayHistogram({ title, a, b, labels }: { title: string; a: Num; b: N
       grid: { left: 8, right: 16, top: 40, bottom: 32, containLabel: true },
       tooltip: { ...(base.tooltip as object), trigger: 'axis', axisPointer: { type: 'line' },
         formatter: (ps: { seriesName: string; value: [number, number]; color: string }[]) =>
-          `${eur(ps[0]?.value[0] ?? 0)}<br/>` + ps.map((p) => `<span style="color:${p.color}">●</span> ${p.seriesName}: <b>${p.value[1]}</b>`).join('<br/>') },
+          `${eur(ps[0]?.value[0] ?? 0)}<br/>` + ps.map((p) => `<span style="color:${p.color}">●</span> ${escapeHtml(p.seriesName)}: <b>${p.value[1]}</b>`).join('<br/>') },
       xAxis: eurAxis(th, lang, t('value_euro')),
       yAxis: countAxis(th, t('frequency')),
       series: [
@@ -88,7 +88,7 @@ export function TrajectoryFanChart({ results, params, mode }: { results: Simulat
     deposited[0] = dep;
     for (let i = 1; i < len; i++) {
       if (i <= yearsAcc) {
-        dep += mode === 'real' ? contrib / (1 + infl) ** (i - 1) : contrib;
+        dep += mode === 'real' ? contrib / (1 + infl) ** i : contrib;
         if (params.adjustContributionInflation) contrib *= 1 + infl;
       }
       deposited[i] = dep;
@@ -207,7 +207,7 @@ export function TrajectoryFanChart({ results, params, mode }: { results: Simulat
 
 export function DistributionCharts({ results, finalReal }: { results: SimulationResults; finalReal: Num }) {
   const { t } = useI18n();
-  const labels: [string, string] = [t('nominal'), t('real')];
+  const labels = useMemo<[string, string]>(() => [t('nominal'), t('real')], [t]);
   return (
     <div className="chart-grid">
       <OverlayHistogram title={t('distribution_accumulation')} a={results.accumulationNominal} b={results.accumulation} labels={labels} />

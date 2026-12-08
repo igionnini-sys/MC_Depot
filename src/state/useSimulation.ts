@@ -1,5 +1,5 @@
 /** Runs the Monte Carlo engine in a Web Worker so the UI stays responsive. */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SimulationRequest, SimulationResults } from '../engine/types';
 import type { WorkerMessage } from '../engine/worker';
 
@@ -11,6 +11,11 @@ export type SimStatus =
 export function useSimulation(onDone: (r: SimulationResults, req: SimulationRequest) => void) {
   const [status, setStatus] = useState<SimStatus>({ kind: 'idle' });
   const worker = useRef<Worker | null>(null);
+
+  useEffect(() => () => {
+    worker.current?.terminate();
+    worker.current = null;
+  }, []);
 
   const cancel = useCallback(() => {
     worker.current?.terminate();
@@ -24,6 +29,7 @@ export function useSimulation(onDone: (r: SimulationResults, req: SimulationRequ
     worker.current = w;
     setStatus({ kind: 'running', done: 0, total: req.params.nSimulations });
     w.onmessage = (e: MessageEvent<WorkerMessage>) => {
+      if (worker.current !== w) return;
       const m = e.data;
       if (m.type === 'progress') setStatus({ kind: 'running', done: m.done, total: m.total });
       else {
@@ -36,6 +42,7 @@ export function useSimulation(onDone: (r: SimulationResults, req: SimulationRequ
       }
     };
     w.onerror = (e) => {
+      if (worker.current !== w) return;
       w.terminate();
       worker.current = null;
       setStatus({ kind: 'error', message: e.message || 'Worker error' });

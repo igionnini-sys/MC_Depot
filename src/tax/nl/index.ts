@@ -131,7 +131,7 @@ export class NetherlandsBox3Container {
     this.totalContributions += amount;
   }
 
-  /** Zero-allocation hot-loop annual return + Box 3 tax settlement (before end-of-year contribution). */
+  /** Zero-allocation hot-loop annual return + Box 3 tax settlement (1 January peildatum, before end-of-year contribution). */
   accrueYearFast(
     annualReturn: number,
     cashShare: number,
@@ -139,17 +139,18 @@ export class NetherlandsBox3Container {
     filingStatus: FilingStatus,
     limitFactor: number,
   ): number {
-    if (this.value <= 0) return 0;
-    const afterReturn = Math.max(0, this.value * (1 + annualReturn));
+    const startWealth = this.value;
+    if (startWealth <= 0) return 0;
+    const afterReturn = Math.max(0, startWealth * (1 + annualReturn));
     this.value = afterReturn;
 
     const yp = box3ParamsForYear(calendarYear);
     const allowance = (filingStatus === 'couple' ? yp.allowanceCouple : yp.allowanceSingle) * limitFactor;
-    if (afterReturn <= allowance) return 0;
+    if (startWealth <= allowance) return 0;
 
     const cShare = cashShare < 0 ? 0 : cashShare > 1 ? 1 : cashShare;
     const deemedRate = cShare * yp.deemedReturnSavings + (1 - cShare) * yp.deemedReturnInvestments;
-    const taxOwed = (afterReturn - allowance) * deemedRate * yp.taxRate;
+    const taxOwed = (startWealth - allowance) * deemedRate * yp.taxRate;
     const taxPaid = taxOwed < afterReturn ? taxOwed : afterReturn;
 
     this.value = afterReturn - taxPaid;

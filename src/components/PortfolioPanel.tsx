@@ -1,9 +1,9 @@
 /** Portfolio configuration (port of profile selector, asset editor, allocation controls, pie & summary). */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CORRELATION_ASSETS, PROFILE_KEYS } from '../config';
 import type { Asset } from '../engine/types';
 import { useI18n, type TranslationKey } from '../i18n';
-import { isAllocationValid, totalAllocation, type Action, type AppState, type Phase } from '../state/store';
+import { isAllocationValid, newSavedPortfolioId, totalAllocation, type Action, type AppState, type Phase } from '../state/store';
 import { computePortfolioTaxProfile } from '../tax/de/brokerage';
 import { computeItalianPortfolioProfile } from '../tax/it/brokerage';
 import { baseOption, Chart, useChartTheme, type ChartTheme } from './Chart';
@@ -19,16 +19,22 @@ export function PortfolioPanel({ state, dispatch }: { state: AppState; dispatch:
   const { t } = useI18n();
   const [phase, setPhase] = useState<Phase>('accumulation');
   const [savedFlash, setSavedFlash] = useState(false);
+  const flashTimer = useRef<number | null>(null);
   const bothValid = isAllocationValid(state.assets.accumulation) && isAllocationValid(state.assets.retirement);
+
+  useEffect(() => () => {
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+  }, []);
 
   const quickSave = () => {
     if (!bothValid) return;
     const label = state.useSamePortfolio
       ? `${state.selectedProfile.accumulation} #${state.savedPortfolios.length + 1}`
       : `${state.selectedProfile.accumulation} → ${state.selectedProfile.retirement} #${state.savedPortfolios.length + 1}`;
-    dispatch({ type: 'savePortfolio', name: label });
+    dispatch({ type: 'savePortfolio', name: label, id: newSavedPortfolioId() });
     setSavedFlash(true);
-    setTimeout(() => setSavedFlash(false), 1800);
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setSavedFlash(false), 1800);
   };
 
   return (
@@ -239,7 +245,7 @@ function AssetRow({ asset, german, italian, onChange }: { asset: Asset; german: 
 function AllocationChart({ assets, total, valid }: { assets: Asset[]; total: number; valid: boolean }) {
   const { t, assetName, num } = useI18n();
   const th = useChartTheme();
-  const active = assets.filter((a) => a.allocation > 0);
+  const active = useMemo(() => assets.filter((a) => a.allocation > 0), [assets]);
   const delta = total - 100;
 
   const option = useMemo(() => {

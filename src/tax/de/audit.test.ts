@@ -185,6 +185,17 @@ describe('German audit regressions against statutory examples (review 2026-11-25
     expect(depot.totalTaxesPaid).toBeGreaterThanOrEqual(149.81);
     expect(depot.costBasis).toBeLessThan(100000);
     expect(depot.portfolioValue + depot.totalTaxesPaid).toBeCloseTo(105000, 7);
+    // Funding tax via payTax does not oversell 1.67x units: sold cost basis stays close to 100000 - tax.
+    expect(100000 - depot.costBasis).toBeLessThan(200);
+  });
+
+  it('scales the Kleinbetragsrente threshold with limitFactor when indexing limits', () => {
+    const avd = new AltersvorsorgedepotContainer();
+    avd.startNewTaxYear(2040, 50);
+    (avd as unknown as { fundedValue: number }).fundedValue = 20000;
+    // Monthly = 20000 / 20 / 12 = 83.33 EUR: above unindexed 59 EUR, below 59 * 1.5 = 88.50 EUR.
+    avd.preparePayout(65, 2055, 85, 0, 'plan', 30, 1.5);
+    expect(avd.scheduledGross).toBeCloseTo(20000);
   });
 
   it('does not tax the same minimum fund gain twice on sale', () => {

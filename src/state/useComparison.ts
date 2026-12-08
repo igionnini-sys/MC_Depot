@@ -1,5 +1,5 @@
 /** Runs multi-portfolio comparison in a dedicated Web Worker. */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComparisonRequest, ComparisonResults } from '../engine/comparison';
 import type { ComparisonWorkerMessage } from '../engine/comparisonWorker';
 
@@ -11,6 +11,11 @@ export type ComparisonStatus =
 export function useComparison(onDone: (r: ComparisonResults, req: ComparisonRequest) => void) {
   const [status, setStatus] = useState<ComparisonStatus>({ kind: 'idle' });
   const worker = useRef<Worker | null>(null);
+
+  useEffect(() => () => {
+    worker.current?.terminate();
+    worker.current = null;
+  }, []);
 
   const cancel = useCallback(() => {
     worker.current?.terminate();
@@ -24,6 +29,7 @@ export function useComparison(onDone: (r: ComparisonResults, req: ComparisonRequ
     worker.current = w;
     setStatus({ kind: 'running', progress: 0, candidateIndex: 0, candidateCount: req.candidates.length });
     w.onmessage = (e: MessageEvent<ComparisonWorkerMessage>) => {
+      if (worker.current !== w) return;
       const m = e.data;
       if (m.type === 'progress') {
         setStatus({
@@ -44,6 +50,7 @@ export function useComparison(onDone: (r: ComparisonResults, req: ComparisonRequ
       }
     };
     w.onerror = (e) => {
+      if (worker.current !== w) return;
       w.terminate();
       worker.current = null;
       setStatus({ kind: 'error', message: e.message || 'Worker error' });

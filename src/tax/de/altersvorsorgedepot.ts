@@ -143,6 +143,7 @@ export class AltersvorsorgedepotContainer {
   preparePayout(
     age: number, calendarYear: number, endAge = 85, lumpSumShare = 0,
     mode: DePayoutMode = 'plan', annuityMonthlyPer10k = AVD_DEFAULT_ANNUITY_MONTHLY_PER_10K,
+    limitFactor = 1,
   ): void {
     this.age = age;
     this.calendarYear = calendarYear;
@@ -164,7 +165,7 @@ export class AltersvorsorgedepotContainer {
       const monthly = mode === 'annuity'
         ? remaining * Math.max(0, annuityMonthlyPer10k) / 10000
         : remaining / Math.max(1, this.payoutEndAge - age) / 12;
-      if (remaining > 0 && monthly < rules.smallPension.monthlyThreshold) {
+      if (remaining > 0 && monthly < rules.smallPension.monthlyThreshold * limitFactor) {
         // Kleinbetragsrente: the whole capital is paid at once.
         this.lumpSumDue = this.portfolioValue;
         this.lumpSumUsed = true;

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createNormal, createRng, isPositiveSemiDefinite, nearestCorrelationMatrix, psdFactor } from './random';
 import { correlationSubmatrix, runSimulation, taxLimitFactor } from './simulation';
-import { conditionalVaR, mean, percentile, std, totalDeposited, valueAtRisk } from './stats';
+import { cagr, conditionalVaR, histogram, histogram2d, max, mean, min, percentile, std, totalDeposited, totalDepositedReal, valueAtRisk } from './stats';
 import { TaxEngine } from './taxEngine';
 import type { Asset, SimulationParams } from './types';
-import { DEFAULT_PARAMS, migrateState, STORAGE_KEY } from '../state/store';
+import { DEFAULT_PARAMS, initialState, isAllocationValid, migrateState, reducer, STORAGE_KEY, totalAllocation } from '../state/store';
 import { createTaxSession, TAX_REGIMES } from '../tax/registry';
 
 const stocks: Asset = { name: 'Stocks', allocation: 100, ter: 0, return: 7.5, volatility: 14.6, min_return: -37, max_return: 45 };
@@ -25,9 +25,37 @@ describe('stats', () => {
     expect(valueAtRisk(v)).toBeCloseTo(5.95);
     expect(conditionalVaR(v)).toBeCloseTo(3);
   });
-  it('total deposited', () => {
+  it('total deposited (nominal and real)', () => {
     expect(totalDeposited(1000, 100, 3, false, 2)).toBe(1300);
     expect(totalDeposited(0, 100, 2, true, 10)).toBeCloseTo(210);
+    // At 0% real return (nominal == inflation), real accumulation matches totalDepositedReal identically.
+    for (const adjust of [true, false]) {
+      const flatRealZero: Asset = { ...stocks, volatility: 0, return: 2.5, ter: 0 };
+      const p: SimulationParams = {
+        ...base,
+        nSimulations: 1,
+        initialAmount: 5000,
+        annualContribution: 3000,
+        adjustContributionInflation: adjust,
+        inflation: 2.5,
+        yearsToRetirement: 15,
+        yearsRetired: 0,
+      };
+      const r = runSimulation({ params: p, accumulationAssets: [flatRealZero], retirementAssets: [flatRealZero], correlation: null, seed: 1 });
+      const depReal = totalDepositedReal(p.initialAmount, p.annualContribution, p.yearsToRetirement, adjust, p.inflation);
+      expect(r.accumulation[0]).toBeCloseTo(depReal, 6);
+      expect(cagr(r.accumulation[0], depReal, p.yearsToRetirement)).toBeCloseTo(0, 6);
+    }
+  });
+  it('handles empty arrays safely in min, max, histogram, and histogram2d', () => {
+    expect(min([])).toBe(0);
+    expect(max([])).toBe(0);
+    const h = histogram([], 10);
+    expect(h).toHaveLength(10);
+    expect(h.every((b) => Number.isFinite(b.x0) && Number.isFinite(b.x1) && b.count === 0)).toBe(true);
+    const h2 = histogram2d([], [], 5);
+    expect(h2.cells).toEqual([]);
+    expect(Number.isFinite(h2.wx) && Number.isFinite(h2.wy)).toBe(true);
   });
 });
 
@@ -238,5 +266,27 @@ describe('portfolio floor', () => {
       const c = r.taxAnalysis.containers;
       if (c) expect(c.brokerageTaxesMedian, taxCountry).toBeGreaterThanOrEqual(0);
     }
+  });
+});
+
+describe('store invariants', () => {
+  it('balances allocations to exact 100.00 and clamps dependent DE params', () => {
+    let s = initialState();
+    s = reducer(s, { type: 'resetAllocations', phase: 'accumulation' });
+    s = reducer(s, { type: 'updateAsset', phase: 'accumulation', index: 0, patch: { allocation: 10 } });
+    s = reducer(s, { type: 'updateAsset', phase: 'accumulation', index: 1, patch: { allocation: 20 } });
+    s = reducer(s, { type: 'updateAsset', phase: 'accumulation', index: 2, patch: { allocation: 5 } });
+    s = reducer(s, { type: 'balanceAllocations', phase: 'accumulation' });
+    expect(totalAllocation(s.assets.accumulation)).toBe(100);
+    expect(isAllocationValid(s.assets.accumulation)).toBe(true);
+
+    s = reducer(s, { type: 'param', key: 'startYear', value: 2022 });
+    s = reducer(s, { type: 'param', key: 'taxCountry', value: 'de' });
+    expect(s.params.startYear).toBe(2025);
+
+    s = reducer(s, { type: 'param', key: 'deStatutoryPensionAge', value: 62 });
+    s = reducer(s, { type: 'param', key: 'dePayoutStartAge', value: 62 });
+    s = reducer(s, { type: 'param', key: 'deStatutoryPensionAge', value: undefined });
+    expect(s.params.dePayoutStartAge).toBe(65);
   });
 });

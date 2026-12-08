@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { SustainableState } from '../state/useSustainable';
 import type { ScenarioKey } from '../config';
 import {
-  cagr, conditionalVaR, percentile, percentileStats, probabilityBelow, valueAtRisk, type PercentileStats,
+  cagr, conditionalVaR, percentile, percentileStats, probabilityBelow, totalDepositedReal, valueAtRisk, type PercentileStats,
 } from '../engine/stats';
 import type { SimulationParams, SimulationResults } from '../engine/types';
 import { useI18n } from '../i18n';
@@ -17,6 +17,7 @@ export interface ResultsBundle {
   results: SimulationResults;
   params: SimulationParams;
   totalDeposited: number;
+  totalDepositedReal?: number;
   correlationScenario?: ScenarioKey | null;
   inputSignature?: string;
 }
@@ -256,7 +257,10 @@ function SustainableWithdrawalCard({ params: p, state, onUse }: {
 function WithdrawalAnalysis({ params: p, medianNet, failedCount, medianShortfallWhenFailed }: { params: SimulationParams; medianNet: number; failedCount: number; medianShortfallWhenFailed: number }) {
   const { t, eur, num } = useI18n();
   const i = p.inflation / 100;
-  const years = Array.from(new Set([0, 5, 10, 15, 20, Math.min(25, Math.trunc(p.yearsRetired))])).filter((y) => y < p.yearsRetired);
+  const lastY = Math.trunc(p.yearsRetired) - 1;
+  const years = lastY >= 0
+    ? Array.from(new Set([0, 5, 10, 15, 20, 25, lastY])).filter((y) => y <= lastY).sort((a, b) => a - b)
+    : [];
   const sfTone: Tone = failedCount === 0 ? 'success' : medianShortfallWhenFailed <= 3 ? 'warning' : 'danger';
   return (
     <Card title={t('withdrawal_analysis')}>
@@ -451,9 +455,11 @@ function DetailedStatistics({ bundle, stats, successRate }: {
   const { t, num } = useI18n();
   const p = bundle.params;
   const dep = bundle.totalDeposited;
+  const depReal = bundle.totalDepositedReal ?? totalDepositedReal(p.initialAmount, p.annualContribution, p.yearsToRetirement, p.adjustContributionInflation, p.inflation);
   const inflImpact = stats.accumulationNominal.median > 0 ? (stats.accumulation.median / stats.accumulationNominal.median) * 100 : 0;
-  const accCagr = cagr(stats.accumulation.median, dep, p.yearsToRetirement);
+  const accCagr = cagr(stats.accumulation.median, depReal, p.yearsToRetirement);
   const accBase = { years: p.yearsToRetirement, deposited: dep };
+  const accRealBase = { years: p.yearsToRetirement, deposited: depReal };
   const s = num(successRate, 1);
 
   return (
@@ -468,7 +474,7 @@ function DetailedStatistics({ bundle, stats, successRate }: {
                 <PhaseTable s={stats.accumulationNominal} cagrBase={accBase} />
                 <h3>{t('acc_real_title')}</h3>
                 <p className="muted small">{t('acc_real_note')}</p>
-                <PhaseTable s={stats.accumulation} cagrBase={accBase} />
+                <PhaseTable s={stats.accumulation} cagrBase={accRealBase} />
                 <Alert tone="info">{t('nominal_vs_real_explained')}</Alert>
                 <StatGrid>
                   <Stat label={t('inflation_impact_accumulation')} help={t('inflation_impact_accumulation_help')} value={`${num(100 - inflImpact, 1)}%`} />
@@ -523,9 +529,14 @@ function RiskAnalysis({ bundle, phases }: { bundle: ResultsBundle; phases: Phase
         : acc.var5 < acc.median * 0.7 ? { tone: 'info' as Tone, title: t('moderate_risk'), msg: t('manageable_risk_monitor') }
           : { tone: 'success' as Tone, title: t('low_risk'), msg: t('worst_scenarios_contained') };
 
-  const thresholds = [0.1, 0.2, 0.3, 0.5];
-  const lossRows = thresholds.map((th) => ({ th, value: dep * (1 - th), prob: probabilityBelow(values, dep * (1 - th)) }));
-  const lossValues = Array.from(values).filter((v) => v < dep);
+  const lossRows = useMemo(
+    () => [0.1, 0.2, 0.3, 0.5].map((th) => ({ th, value: dep * (1 - th), prob: probabilityBelow(values, dep * (1 - th)) })),
+    [values, dep],
+  );
+  const lossMedian = useMemo(() => {
+    const lossValues = Array.from(values).filter((v) => v < dep);
+    return lossValues.length ? percentile(lossValues, 50) : dep;
+  }, [values, dep]);
   const phaseName = (k: PhaseRisk['key']) => t(k === 'acc_nominal' ? 'phase_acc_nominal' : k === 'acc_real' ? 'phase_acc_real' : 'phase_final');
 
   return (
@@ -568,7 +579,7 @@ function RiskAnalysis({ bundle, phases }: { bundle: ResultsBundle; phases: Phase
       <h3>{t('loss_probability_analysis')}</h3>
       <StatGrid>
         <Stat label={t('total_loss_probability')} help={t('prob_less_deposited')} value={`${num(probabilityBelow(values, dep), 1)}%`} />
-        <Stat label={t('average_value_when_loss')} help={t('average_value_when_loss_help')} value={eur(lossValues.length ? percentile(lossValues, 50) : dep)} />
+        <Stat label={t('average_value_when_loss')} help={t('average_value_when_loss_help')} value={eur(lossMedian)} />
       </StatGrid>
       <DataTable
         columns={[t('loss_threshold'), t('threshold_value'), t('probability')]}

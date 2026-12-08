@@ -81,13 +81,18 @@ describe('Netherlands Box 3 tax engine', () => {
     expect(computeNlPortfolioCashShare(assets)).toBeCloseTo(0.3, 6);
   });
 
-  it('charges no realization tax upon withdrawal in Box 3', () => {
+  it('charges Box 3 tax on 1 January peildatum wealth and no realization tax upon withdrawal', () => {
     const box3 = new NetherlandsBox3Container();
     box3.addContribution(100_000);
-    // 10% return on 100,000 => 110,000; tax paid on excess above 57,684
+    // 10% return on 100,000 => 110,000; Box 3 tax assessed on 1 Jan wealth (100,000 - 57,684)
     const taxPaid = box3.accrueYearFast(0.1, 0, 2025, 'single', 1);
-    expect(taxPaid).toBeCloseTo((110_000 - 57_684) * 0.0588 * 0.36, 6);
+    expect(taxPaid).toBeCloseTo((100_000 - 57_684) * 0.0588 * 0.36, 6);
     expect(box3.portfolioValue).toBeCloseTo(110_000 - taxPaid, 6);
+
+    // Below-allowance 1 Jan wealth owes 0 even if return pushes end-of-year wealth above allowance
+    const small = new NetherlandsBox3Container();
+    small.addContribution(50_000);
+    expect(small.accrueYearFast(0.5, 0, 2025, 'single', 1)).toBe(0);
 
     // Withdrawal in retirement has 0 realization tax (gross == net)
     const w = box3.withdrawNet(15_000);

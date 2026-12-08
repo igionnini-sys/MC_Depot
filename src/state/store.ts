@@ -81,7 +81,7 @@ export type Action =
   | { type: 'balanceAllocations'; phase: Phase }
   | { type: 'normalizeAllocations'; phase: Phase }
   | { type: 'correlation'; enabled?: boolean; scenario?: ScenarioKey }
-  | { type: 'savePortfolio'; name: string }
+  | { type: 'savePortfolio'; name: string; id?: string }
   | { type: 'deleteSavedPortfolio'; id: string }
   | { type: 'loadSavedPortfolio'; id: string }
   | { type: 'applyPresetBoth'; profile: string; retirementProfile?: string }
@@ -91,6 +91,8 @@ export type Action =
 
 export const STORAGE_KEY = 'finret.state.v2';
 export const LEGACY_STORAGE_KEY_V1 = 'finret.state.v1';
+
+export const newSavedPortfolioId = () => `saved:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 const previousDynamicWeights = new Map([
   ['Stocks', 70], ['Bond', 10], ['Gold', 15], ['REIT', 0],
@@ -132,6 +134,9 @@ export function migrateState(saved: Partial<AppState> | null | undefined, base: 
   const mergedParams: SimulationParams = { ...base.params, ...saved.params };
   if (saved.params?.taxLimitsInflationRate === undefined && typeof saved.params?.inflation === 'number') {
     mergedParams.taxLimitsInflationRate = saved.params.inflation;
+  }
+  if (mergedParams.taxCountry === 'de' && (mergedParams.startYear ?? 2027) < 2025) {
+    mergedParams.startYear = 2025;
   }
   const savedPortfolios: SavedPortfolio[] = Array.isArray(saved.savedPortfolios)
     ? saved.savedPortfolios
@@ -200,8 +205,19 @@ export function reducer(s: AppState, a: Action): AppState {
       return { ...s, lang: a.lang };
     case 'theme':
       return { ...s, theme: a.theme };
-    case 'param':
-      return { ...s, params: { ...s.params, [a.key]: a.value } };
+    case 'param': {
+      const nextParams: SimulationParams = { ...s.params, [a.key]: a.value };
+      if (a.key === 'taxCountry' && a.value === 'de' && (nextParams.startYear ?? 2027) < 2025) {
+        nextParams.startYear = 2025;
+      }
+      if (a.key === 'deStatutoryPensionAge') {
+        const minStart = typeof a.value === 'number' ? a.value : 65;
+        if ((nextParams.dePayoutStartAge ?? 65) < minStart) {
+          nextParams.dePayoutStartAge = minStart;
+        }
+      }
+      return { ...s, params: nextParams };
+    }
     case 'samePortfolio': {
       const next = { ...s, useSamePortfolio: a.value };
       return a.value ? withAssets(next, 'accumulation', s.assets.accumulation) : next;
@@ -222,10 +238,22 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'resetAllocations':
       return withAssets(s, a.phase, s.assets[a.phase].map((x) => ({ ...x, allocation: 0 })));
     case 'balanceAllocations': {
-      const active = s.assets[a.phase].filter((x) => x.allocation > 0).length;
+      const assets = s.assets[a.phase];
+      const active = assets.filter((x) => x.allocation > 0).length;
       if (!active) return s;
-      const eq = 100 / active;
-      return withAssets(s, a.phase, s.assets[a.phase].map((x) => ({ ...x, allocation: x.allocation > 0 ? eq : 0 })));
+      const eq = Math.round((100 / active) * 100) / 100;
+      const balanced = assets.map((x) => ({ ...x, allocation: x.allocation > 0 ? eq : 0 }));
+      const diff = Math.round((100 - totalAllocation(balanced)) * 100) / 100;
+      if (diff !== 0) {
+        const firstIdx = balanced.findIndex((x) => x.allocation > 0);
+        if (firstIdx >= 0) {
+          balanced[firstIdx] = {
+            ...balanced[firstIdx],
+            allocation: Math.round((balanced[firstIdx].allocation + diff) * 100) / 100,
+          };
+        }
+      }
+      return withAssets(s, a.phase, balanced);
     }
     case 'normalizeAllocations': {
       const assets = s.assets[a.phase];
@@ -255,7 +283,7 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'savePortfolio': {
       const trimmed = a.name.trim();
       if (!trimmed) return s;
-      const id = `saved:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = a.id ?? newSavedPortfolioId();
       const entry: SavedPortfolio = {
         id,
         name: trimmed,

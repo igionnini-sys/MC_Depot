@@ -8,11 +8,20 @@ import { baseOption, Chart, useChartTheme } from './Chart';
 import { Modal, Select, Stat, StatGrid } from './ui';
 
 export function CorrelationDialog({ open, onClose, state, dispatch }: { open: boolean; onClose: () => void; state: AppState; dispatch: (a: Action) => void }) {
+  const { t } = useI18n();
+  return (
+    <Modal title={t('correlation_settings_title')} open={open} onClose={onClose} closeLabel={t('close')}>
+      {open && <CorrelationDialogBody state={state} dispatch={dispatch} />}
+    </Modal>
+  );
+}
+
+function CorrelationDialogBody({ state, dispatch }: { state: AppState; dispatch: (a: Action) => void }) {
   const { t, assetName, num } = useI18n();
   const th = useChartTheme();
   const scenario = state.correlation.scenario;
   const matrix = scenarioMatrix(scenario);
-  const names = CORRELATION_ASSETS.map(assetName);
+  const names = useMemo(() => CORRELATION_ASSETS.map(assetName), [assetName]);
 
   const offDiagonal = useMemo(() => {
     const v: number[] = [];
@@ -46,7 +55,7 @@ export function CorrelationDialog({ open, onClose, state, dispatch }: { open: bo
   }, [matrix, th, names]);
 
   return (
-    <Modal title={t('correlation_settings_title')} open={open} onClose={onClose} closeLabel={t('close')}>
+    <>
       <Select<ScenarioKey>
         label={t('scenario')}
         value={scenario}
@@ -68,6 +77,6 @@ export function CorrelationDialog({ open, onClose, state, dispatch }: { open: bo
         <li><strong>{t('corr_negative_title')}</strong> — {t('corr_negative_text')}</li>
         <li><strong>{t('corr_zero_title')}</strong> — {t('corr_zero_text')}</li>
       </ul>
-    </Modal>
+    </>
   );
 }

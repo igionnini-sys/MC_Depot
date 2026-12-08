@@ -4,9 +4,9 @@ import { deriskProfileFor, getProfileData, PROFILE_KEYS } from '../config';
 import type { ComparisonCandidate, ComparisonItemResult, ComparisonResults } from '../engine/comparison';
 import type { Asset } from '../engine/types';
 import { useI18n } from '../i18n';
-import { isAllocationValid, MAX_COMPARE_ITEMS, type Action, type AppState } from '../state/store';
+import { isAllocationValid, MAX_COMPARE_ITEMS, newSavedPortfolioId, type Action, type AppState } from '../state/store';
 import type { ComparisonStatus } from '../state/useComparison';
-import { baseOption, Chart, compactEur, useChartTheme, type EChartsOption } from './Chart';
+import { baseOption, Chart, compactEur, escapeHtml, useChartTheme, type EChartsOption } from './Chart';
 import { successTone } from './ResultsView';
 import { Alert, Card, Segmented, Switch, Tabs } from './ui';
 
@@ -134,7 +134,7 @@ export function ComparisonPanel({
   const handleSaveCurrent = () => {
     if (!canSaveCurrent) return;
     const defaultName = t('compare_save_default_name', state.savedPortfolios.length + 1);
-    dispatch({ type: 'savePortfolio', name: customName.trim() || defaultName });
+    dispatch({ type: 'savePortfolio', name: customName.trim() || defaultName, id: newSavedPortfolioId() });
     setCustomName('');
   };
 
@@ -396,7 +396,7 @@ function ComparisonResultsSection({
                       </td>
                     )}
                     <td className={`num${Math.abs(accMed - bestAcc) < 1e-6 ? ' compare-best' : ''}`}>{eur(accMed)}</td>
-                    <td className="num">{num(item.cagrAccMedian, 2)}%</td>
+                    <td className="num">{num(valueMode === 'real' ? item.cagrAccRealMedian : item.cagrAccMedian, 2)}%</td>
                     <td className={`num${Math.abs(finMed - bestFinal) < 1e-6 ? ' compare-best' : ''}`}>{eur(finMed)}</td>
                     <td className={`num${Math.abs(cvar - bestCvar) < 1e-6 ? ' compare-best' : ''}`}>{eur(cvar)}</td>
                     <td className="num">{eur(item.medianTotalTaxes)}</td>
@@ -506,7 +506,7 @@ function ComparisonTrajectoryChart({
         formatter: (ps: { seriesName: string; value: number; color: string; dataIndex: number }[]) => {
           const idx = ps[0]?.dataIndex ?? 0;
           const header = `<b>${t('trajectory_age_label', currentAge + idx, startYear + idx)}</b>`;
-          const lines = ps.map((entry) => `<span style="color:${entry.color}">●</span> ${entry.seriesName}: <b>${eur(entry.value)}</b>`);
+          const lines = ps.map((entry) => `<span style="color:${entry.color}">●</span> ${escapeHtml(entry.seriesName)}: <b>${eur(entry.value)}</b>`);
           return [header, ...lines].join('<br/>');
         },
       },
@@ -567,7 +567,7 @@ function ComparisonFrontierChart({ items, mode }: { items: ComparisonItemResult[
         ...(base.tooltip as object),
         trigger: 'item',
         formatter: (p: { seriesName: string; value: [number, number, number]; color: string }) =>
-          `<span style="color:${p.color}">●</span> <b>${p.seriesName}</b><br/>` +
+          `<span style="color:${p.color}">●</span> <b>${escapeHtml(p.seriesName)}</b><br/>` +
           `${t('compare_col_acc_median')}: <b>${eur(p.value[1])}</b><br/>` +
           `${t('compare_col_cvar')}: <b>${eur(p.value[0])}</b><br/>` +
           `${t('compare_col_success')}: <b>${num(p.value[2], 1)}%</b>`,
@@ -610,8 +610,8 @@ function ComparisonDispersionCharts({ items, mode }: { items: ComparisonItemResu
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
         formatter: (ps: { seriesName: string; value: number; color: string; name: string }[]) =>
-          `<b>${ps[0]?.name ?? ''}</b><br/>` +
-          ps.map((p) => `<span style="color:${p.color}">●</span> ${p.seriesName}: <b>${eur(p.value)}</b>`).join('<br/>'),
+          `<b>${escapeHtml(ps[0]?.name ?? '')}</b><br/>` +
+          ps.map((p) => `<span style="color:${p.color}">●</span> ${escapeHtml(p.seriesName)}: <b>${eur(p.value)}</b>`).join('<br/>'),
       },
       xAxis: {
         ...(base.xAxis as object),
@@ -634,11 +634,13 @@ function ComparisonDispersionCharts({ items, mode }: { items: ComparisonItemResu
 
   const accOption = useMemo(
     () => makeOption((it) => (mode === 'real' ? it.accumulationReal : it.accumulationNominal)),
-    [items, mode, th, lang],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, mode, th, lang, t, eur],
   );
   const finOption = useMemo(
     () => makeOption((it) => (mode === 'real' ? it.finalReal : it.finalNominal)),
-    [items, mode, th, lang],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, mode, th, lang, t, eur],
   );
 
   return (

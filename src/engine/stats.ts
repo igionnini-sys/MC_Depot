@@ -36,12 +36,14 @@ export function std(values: Num): number {
 }
 
 export function min(values: Num): number {
+  if (values.length === 0) return 0;
   let m = Infinity;
   for (let i = 0; i < values.length; i++) if (values[i] < m) m = values[i];
   return m;
 }
 
 export function max(values: Num): number {
+  if (values.length === 0) return 0;
   let m = -Infinity;
   for (let i = 0; i < values.length; i++) if (values[i] > m) m = values[i];
   return m;
@@ -129,10 +131,35 @@ export function totalDeposited(
   return total;
 }
 
+/**
+ * Total amount deposited during accumulation in today's purchasing power,
+ * matching the engine's end-of-year contribution timing (year y deposited at t = y + 1).
+ */
+export function totalDepositedReal(
+  initialAmount: number,
+  annualContribution: number,
+  yearsToRetirement: number,
+  adjustForInflation: boolean,
+  inflation: number,
+): number {
+  let total = initialAmount;
+  let contribution = annualContribution;
+  const infl = inflation / 100;
+  for (let y = 0; y < Math.trunc(yearsToRetirement); y++) {
+    total += contribution / (1 + infl) ** (y + 1);
+    if (adjustForInflation) contribution *= 1 + infl;
+  }
+  return total;
+}
+
 export interface HistogramBin { x0: number; x1: number; count: number }
 
 /** Equal-width bins over [lo, hi]; pass a shared range to overlay histograms. */
 export function histogram(values: Num, bins: number, lo = min(values), hi = max(values)): HistogramBin[] {
+  if (values.length === 0 || !Number.isFinite(lo) || !Number.isFinite(hi)) {
+    lo = 0;
+    hi = 1;
+  }
   if (!(hi > lo)) hi = lo + 1;
   const w = (hi - lo) / bins;
   const out: HistogramBin[] = Array.from({ length: bins }, (_, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, count: 0 }));
@@ -146,6 +173,9 @@ export function histogram(values: Num, bins: number, lo = min(values), hi = max(
 
 /** 2-D histogram counts [xi][yi] for density heatmaps. */
 export function histogram2d(x: Num, y: Num, bins: number) {
+  if (x.length === 0 || y.length === 0) {
+    return { cells: [] as [number, number, number][], x0: 0, wx: 1 / bins, y0: 0, wy: 1 / bins };
+  }
   const x0 = min(x), x1 = max(x), y0 = min(y), y1 = max(y);
   const wx = (x1 > x0 ? x1 - x0 : 1) / bins;
   const wy = (y1 > y0 ? y1 - y0 : 1) / bins;

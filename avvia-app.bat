@@ -20,7 +20,6 @@ if not exist node_modules (
 )
 
 echo Avvio AS_FInance su http://localhost:5173 ^(chiudi questa finestra per fermare l'app^)
-start "" "http://localhost:5173"
-call npm run dev
+call npm run dev -- --open
 
 pause
