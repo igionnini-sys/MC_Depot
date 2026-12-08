@@ -3,13 +3,13 @@
     "Stocks": {
       "return": 7,
       "volatility": 16,
-      "min_return": -45,
+      "min_return": -50,
       "max_return": 50
     },
     "Bond": {
       "return": 3.2,
       "volatility": 6.3,
-      "min_return": -20,
+      "min_return": -25,
       "max_return": 20
     },
     "Gold": {
@@ -21,13 +21,13 @@
     "REIT": {
       "return": 4.5,
       "volatility": 23,
-      "min_return": -55,
+      "min_return": -60,
       "max_return": 55
     },
     "Commodities": {
       "return": 2.5,
       "volatility": 24,
-      "min_return": -50,
+      "min_return": -60,
       "max_return": 60
     },
     "Cash": {
@@ -191,12 +191,12 @@
       { "name": "UserAsset2", "allocation": 0, "ter": 0 }
     ],
     "Dynamic": [
-      { "name": "Stocks", "allocation": 70, "ter": 0.2 },
-      { "name": "Bond", "allocation": 10, "ter": 0.1 },
-      { "name": "Gold", "allocation": 15, "ter": 0.12 },
+      { "name": "Stocks", "allocation": 80, "ter": 0.2 },
+      { "name": "Bond", "allocation": 0, "ter": 0.1 },
+      { "name": "Gold", "allocation": 10, "ter": 0.12 },
       { "name": "REIT", "allocation": 0, "ter": 0.3 },
       { "name": "Commodities", "allocation": 0, "ter": 0.4 },
-      { "name": "Cash", "allocation": 5, "ter": 0 },
+      { "name": "Cash", "allocation": 10, "ter": 0 },
       { "name": "UserAsset1", "allocation": 0, "ter": 0 },
       { "name": "UserAsset2", "allocation": 0, "ter": 0 }
     ],

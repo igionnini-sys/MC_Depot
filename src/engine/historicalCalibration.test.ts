@@ -119,10 +119,21 @@ describe('European planning assumptions and historical annual EUR correlations',
     expect(migrateAssetDefaults(defaults)).toEqual(defaults);
     const prior = { ...old, ...legacy2024.Stocks };
     expect(migrateAssetDefaults([prior])[0]).toEqual({ ...prior, ...raw.asset_characteristics.Stocks });
-    const priorReit = { ...defaults.find((a) => a.name === 'REIT')!, return: 6, ter: 0.42, allocation: 12 };
-    expect(migrateAssetDefaults([priorReit])[0]).toEqual({ ...priorReit, return: 4.5 });
+    const priorReit = { ...defaults.find((a) => a.name === 'REIT')!, return: 6, min_return: -55, ter: 0.42, allocation: 12 };
+    expect(migrateAssetDefaults([priorReit])[0]).toEqual({ ...priorReit, ...assumptions.REIT });
     const customReit = { ...priorReit, volatility: 22 };
     expect(migrateAssetDefaults([customReit])[0]).toEqual(customReit);
+  });
+
+  it('updates the previous default loss limits without replacing customized market assumptions', () => {
+    const priorMinimums = { Stocks: -45, Bond: -20, REIT: -55, Commodities: -50 };
+    for (const [name, min_return] of Object.entries(priorMinimums)) {
+      const asset = defaults.find((a) => a.name === name)!;
+      expect(asset.min_return).toBeLessThan(min_return);
+      const old = { ...asset, min_return, ter: 0.31, allocation: 50 };
+      const custom = { ...old, max_return: old.max_return + 1 };
+      expect(migrateAssetDefaults([old, custom])).toEqual([{ ...old, min_return: asset.min_return }, custom]);
+    }
   });
 });
 

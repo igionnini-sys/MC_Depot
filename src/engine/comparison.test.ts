@@ -97,21 +97,51 @@ describe('asset-allocation comparison engine & state', () => {
     expect(migrated.compareIds.length).toBeGreaterThan(0);
   });
 
+  it('updates the old Dynamic preset in active plans while preserving custom weights and saved snapshots', () => {
+    const oldWeights: Record<string, number> = { Stocks: 70, Bond: 10, Gold: 15, Cash: 5 };
+    const customWeights: Record<string, number> = { ...oldWeights, Stocks: 69, Cash: 6 };
+    const preset = getProfileData('Dynamic').map((asset) => asset.name === 'Stocks' ? { ...asset, ter: 0.31 } : asset);
+    const old = preset.map((asset) => ({ ...asset, allocation: oldWeights[asset.name] ?? 0 }));
+    const custom = preset.map((asset) => ({ ...asset, allocation: customWeights[asset.name] ?? 0 }));
+    const saved = reducer({
+      ...initialState(),
+      selectedProfile: { accumulation: 'Dynamic', retirement: 'Moderate' },
+      assets: { accumulation: old, retirement: old },
+    }, { type: 'savePortfolio', name: 'Previous Dynamic' });
+
+    const migrated = migrateState(saved);
+    expect(migrated.assets).toEqual({ accumulation: preset, retirement: preset });
+    expect(migrated.savedPortfolios[0].assets).toEqual(saved.assets);
+    expect(migrateState(migrated)).toEqual(migrated);
+
+    const separatePhases = migrateState({
+      ...saved,
+      useSamePortfolio: false,
+      selectedProfile: { accumulation: 'Dynamic', retirement: 'Dynamic' },
+      assets: { accumulation: custom, retirement: old },
+    });
+    expect(separatePhases.assets).toEqual({ accumulation: custom, retirement: preset });
+  });
+
   it('builds candidates with optional retirement derisking and renders ComparisonPanel cleanly', () => {
     expect(COMPARE_PRESET_KEYS).toContain('AllStocks');
     expect(COMPARE_PRESET_KEYS).toContain('AllBonds');
     expect(COMPARE_PRESET_KEYS).toHaveLength(10);
 
-    const s = initialState();
+    const s = reducer(initialState(), { type: 'toggleCompare', id: 'preset:Dynamic' });
     const { t, profileName } = makeI18n('it');
     const built = buildComparisonCandidates(s, true, { current: t('compare_current_portfolio'), profileName });
     expect(built.currentInvalid).toBe(false);
     expect(built.candidates.length).toBe(s.compareIds.length);
-    // Aggressive derisks to Dynamic when deriskPresets = true
     const agg = built.candidates.find((c) => c.id === 'preset:Aggressive')!;
     expect(agg.label).toContain('→');
     expect(agg.accumulationAssets.find((a) => a.name === 'Stocks')?.allocation).toBe(80);
-    expect(agg.retirementAssets.find((a) => a.name === 'Stocks')?.allocation).toBe(70);
+    expect(agg.retirementAssets).toEqual(getProfileData('Moderate'));
+
+    const dynamic = built.candidates.find((c) => c.id === 'preset:Dynamic')!;
+    expect(dynamic.accumulationAssets.filter((a) => a.allocation > 0).map(({ name, allocation }) => [name, allocation]))
+      .toEqual([['Stocks', 80], ['Gold', 10], ['Cash', 10]]);
+    expect(dynamic.retirementAssets).toEqual(getProfileData('Moderate'));
 
     const html = renderToStaticMarkup(
       createElement(

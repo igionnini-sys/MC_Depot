@@ -92,6 +92,24 @@ export type Action =
 export const STORAGE_KEY = 'finret.state.v2';
 export const LEGACY_STORAGE_KEY_V1 = 'finret.state.v1';
 
+const previousDynamicWeights = new Map([
+  ['Stocks', 70], ['Bond', 10], ['Gold', 15], ['REIT', 0],
+  ['Commodities', 0], ['Cash', 5], ['UserAsset1', 0], ['UserAsset2', 0],
+]);
+
+function migrateActiveAssets(assets: Asset[], profile: string | undefined): Asset[] {
+  const updated = migrateAssetDefaults(assets);
+  if (profile !== 'Dynamic' || assets.length !== previousDynamicWeights.size) return updated;
+
+  const savedWeights = new Map(assets.map(({ name, allocation }) => [name, allocation]));
+  for (const [name, allocation] of previousDynamicWeights) {
+    if (savedWeights.get(name) !== allocation) return updated;
+  }
+
+  const newWeights = new Map(getProfileData(profile).map(({ name, allocation }) => [name, allocation]));
+  return updated.map((asset) => ({ ...asset, allocation: newWeights.get(asset.name) ?? asset.allocation }));
+}
+
 export function initialState(): AppState {
   const acc = getProfileData(DEFAULT_ACCUMULATION_PROFILE);
   const navLang = typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('it') ? 'it' : 'en';
@@ -132,14 +150,17 @@ export function migrateState(saved: Partial<AppState> | null | undefined, base: 
   const compareIds = Array.isArray(saved.compareIds)
     ? saved.compareIds.filter((id) => typeof id === 'string' && (id === 'current' || id.startsWith('preset:') || validSavedIds.has(id))).slice(0, MAX_COMPARE_ITEMS)
     : base.compareIds;
+  const retirementProfilePhase = (saved.useSamePortfolio ?? base.useSamePortfolio) ? 'accumulation' : 'retirement';
   return {
     ...base,
     ...saved,
     params: mergedParams,
     selectedProfile: { ...base.selectedProfile, ...saved.selectedProfile },
     assets: saved.assets?.accumulation?.length ? {
-      accumulation: migrateAssetDefaults(saved.assets.accumulation),
-      retirement: saved.assets.retirement?.length ? migrateAssetDefaults(saved.assets.retirement) : base.assets.retirement,
+      accumulation: migrateActiveAssets(saved.assets.accumulation, saved.selectedProfile?.accumulation),
+      retirement: saved.assets.retirement?.length
+        ? migrateActiveAssets(saved.assets.retirement, saved.selectedProfile?.[retirementProfilePhase])
+        : base.assets.retirement,
     } : base.assets,
     correlation: { ...base.correlation, ...saved.correlation },
     savedPortfolios,

@@ -9,9 +9,17 @@ interface ProfileEntry { name: string; allocation: number; ter: number }
 
 const characteristics = raw.asset_characteristics as Record<string, Characteristics>;
 const profiles = raw.asset_profiles as Record<string, ProfileEntry[]>;
-const previousEuropeanDefaults: Record<string, Characteristics> = {
-  REIT: { return: 6, volatility: 23, min_return: -55, max_return: 55 },
-};
+const previousDefaults: Record<string, Characteristics>[] = [
+  legacy,
+  legacy2024,
+  { REIT: { return: 6, volatility: 23, min_return: -55, max_return: 55 } },
+  {
+    Stocks: { return: 7, volatility: 16, min_return: -45, max_return: 50 },
+    Bond: { return: 3.2, volatility: 6.3, min_return: -20, max_return: 20 },
+    REIT: { return: 4.5, volatility: 23, min_return: -55, max_return: 55 },
+    Commodities: { return: 2.5, volatility: 24, min_return: -50, max_return: 60 },
+  },
+];
 
 export const PROFILE_KEYS = Object.keys(profiles);
 export const PREDEFINED_PROFILES = [
@@ -34,7 +42,7 @@ export const DERISK_PROFILE: Record<PredefinedProfile, PredefinedProfile> = {
   Conservative: 'Protective',
   Moderate: 'Conservative',
   Dynamic: 'Moderate',
-  Aggressive: 'Dynamic',
+  Aggressive: 'Moderate',
   AllStocks: 'Aggressive',
   Diversified: 'Conservative',
   StrategicAccumulation: 'StrategicDecumulation',
@@ -56,8 +64,8 @@ export const DEFAULT_CORRELATION_MATRIX: number[][] = raw.correlation_matrix.mat
 /** Upgrade untouched legacy market assumptions while preserving allocation, TER and custom inputs. */
 export function migrateAssetDefaults(assets: Asset[]): Asset[] {
   return assets.map((a) => {
-    const matchesOldDefaults = [legacy, legacy2024, previousEuropeanDefaults].some((version) => {
-      const old = (version as Record<string, Characteristics>)[a.name];
+    const matchesOldDefaults = previousDefaults.some((version) => {
+      const old = version[a.name];
       return old && (Object.keys(old) as (keyof Characteristics)[]).every((key) => a[key] === old[key]);
     });
     return matchesOldDefaults
